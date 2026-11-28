@@ -5784,7 +5784,6 @@ function renderCheckinResult(result) {
     ["Gnoxx", componentValue("gnoxx")],
     ["Justlo FR", componentValue("justlo_fr")],
     ["Justlo US", componentValue("justlo_us")],
-    ["Bonus", result.components?.fixed],
   ];
   document.getElementById("earningsBreakdown").innerHTML = parts.map(([label, value]) => {
     const width = value == null || total <= 0 ? 0 : Math.max(2, Math.min(100, Number(value) / total * 100));
