@@ -336,6 +336,67 @@ _REMOVE_FR_CHAMELEON_HTML_JS = """() => {
   document.getElementById('__zenox_fr_chameleon_adapter')?.remove();
 }"""
 
+# The current Justlo FR workspace parses ExtJS, including profiles and tables.
+# Adapt the serialized copy so the live console and its controls stay untouched.
+_NORMALIZE_JUSTLO_FR_HTML_JS = r"""(html) => {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+
+  for (const [id, color] of [
+    ['user-panel-body', 'rgb(204, 204, 255)'],
+    ['moderator-user-panel-body', 'rgb(255, 204, 204)'],
+  ]) {
+    const panel = doc.getElementById(id);
+    const username = panel?.querySelector('a.username');
+    if (!username?.textContent.trim()) continue;
+    // Re-serialize equivalent forms such as rgb(204,204,255) as well.
+    panel.style.removeProperty('background-color');
+    panel.style.backgroundColor = color;
+
+    // The extractor identifies panels by color, profile link, and gallery
+    // link. A profile can have no photos, so use an empty structural marker.
+    if (!username.getAttribute('href')?.includes('/community/profile/show/username/')) {
+      username.setAttribute('href', '/community/profile/show/username/' + encodeURIComponent(username.textContent.trim()));
+    }
+    if (!panel.querySelector('a[href*="/images/gallery/"]')) {
+      const marker = doc.createElement('a');
+      marker.setAttribute('href', '/images/gallery/');
+      marker.hidden = true;
+      panel.appendChild(marker);
+    }
+  }
+
+  for (const [gridId, viewId] of [
+    ['conversation-grid-body', 'gridview-1055'],
+    ['history-grid-body', 'gridview-1068'],
+  ]) {
+    const view = doc.getElementById(gridId)?.querySelector('.x-grid-view');
+    if (!view) continue;
+    if (view.id !== viewId) {
+      doc.getElementById(viewId)?.removeAttribute('id');
+      view.id = viewId;
+    }
+
+    for (const [index, row] of [...view.querySelectorAll('tr.x-grid-data-row')].entries()) {
+      if (!/^gridview-\d+-record-ext-record-\d+$/.test(row.id)) {
+        row.id = `${viewId}-record-ext-record-${index + 1}`;
+      }
+      const cell = row.cells[2];
+      const timestamp = cell?.textContent.trim() || '';
+      const local = /^(\d{1,2})[/.](\d{1,2})[/.](\d{4})\s+(\d{2}:\d{2})(?::(\d{2}))?$/.exec(timestamp);
+      const iso = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?$/.exec(timestamp);
+      if (local) {
+        const [, day, month, year, time, seconds] = local;
+        cell.textContent = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')} ${time}:${seconds || '00'}`;
+      } else if (iso) {
+        const [, date, time, seconds] = iso;
+        cell.textContent = `${date} ${time}:${seconds || '00'}`;
+      }
+    }
+  }
+
+  return doc.documentElement.outerHTML;
+}"""
+
 
 # ── Config ─────────────────────────────────────────────────────────────────────
 
@@ -970,9 +1031,9 @@ class JustloBot:
             previous_rows = rows
             await asyncio.sleep(0.25)
         await _wait_for_scrape_layout(tab1)
-        adapter_enabled = getattr(self.cfg, "chameleon_html_adapter", "") == "fr_extjs"
-        if adapter_enabled:
-            adapter = await self._safe_evaluate(
+        adapter = getattr(self.cfg, "chameleon_html_adapter", "")
+        if adapter == "fr_extjs":
+            legacy_adapter = await self._safe_evaluate(
                 tab1,
                 _PREPARE_FR_CHAMELEON_HTML_JS,
                 {
@@ -982,13 +1043,15 @@ class JustloBot:
             )
             self.log(
                 "FR Chameleon adapter prepared "
-                f"{int((adapter or {}).get('messages', 0))} conversation messages."
+                f"{int((legacy_adapter or {}).get('messages', 0))} conversation messages."
             )
         try:
             html = await self._safe_evaluate(tab1, _HTML_SERIALIZER_JS)
         finally:
-            if adapter_enabled:
+            if adapter == "fr_extjs":
                 await self._safe_evaluate(tab1, _REMOVE_FR_CHAMELEON_HTML_JS)
+        if html and adapter == "justlo_fr_extjs":
+            html = await self._safe_evaluate(tab1, _NORMALIZE_JUSTLO_FR_HTML_JS, html)
         elapsed = asyncio.get_event_loop().time() - t0
         if html:
             self.log(f"HTML captured: {len(html):,} chars in {elapsed:.1f}s.")

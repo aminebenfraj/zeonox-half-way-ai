@@ -3461,8 +3461,7 @@ _PAGE = """<!doctype html>
   .health-component.error i,.health-component.blocked i { background:var(--destructive); }
   .health-alert-list { display:grid; gap:5px; margin-top:9px; }
   .health-alert-item { padding:6px 8px; border-radius:7px; background:rgba(239,68,68,.09); color:#fca5a5; font-size:10.5px; }
-  .health-error { margin-top:8px; color:#fca5a5; font-size:10.5px; overflow-wrap:anywhere; }
-  .health-error.none { color:var(--muted-foreground); }
+  .health-error { margin-top:8px; color:#fca5a5; font-size:11.5px; overflow-wrap:anywhere; }
   .workflow-steps { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
   .workflow-step {
     font-size: 10.5px; font-weight: 650; color: var(--muted-foreground);
@@ -3471,7 +3470,7 @@ _PAGE = """<!doctype html>
   .workflow-step.done { color: var(--success); border-color: color-mix(in srgb, var(--success) 38%, var(--border)); }
   .workflow-step.active { color: var(--foreground); background: color-mix(in srgb, var(--pc) 20%, var(--accent)); border-color: var(--pc); }
   .workflow-arrow { color: var(--muted-foreground); font-size: 10px; }
-  .workflow-detail { margin-top: 7px; font-size: 11.5px; color: var(--muted-foreground); display: flex; gap: 10px; flex-wrap: wrap; }
+  .workflow-detail { margin-top: 7px; font-size: 11.5px; color: var(--muted-foreground); display: flex; gap: 10px; flex-wrap: wrap; overflow-wrap: anywhere; }
   .workflow-warning { color: var(--warning); }
   .workflow-checkpoint { color: var(--info); }
   .sidebar-foot {
@@ -3516,8 +3515,12 @@ _PAGE = """<!doctype html>
   .pill.action-approve { background: rgba(34,197,94,.15); color: var(--success); }
   .pill.action-procrastinate, .pill.action-reschedule { background: rgba(234,179,8,.15); color: var(--warning); }
   .pill.action-decline { background: rgba(239,68,68,.15); color: var(--destructive); }
-  .pill.type-dia { background: var(--accent); color: var(--muted-foreground); }
-  .pill.type-asa { background: rgba(167,139,250,.15); color: var(--violet); }
+  .pill.type-dia, .pill.type-asa {
+    padding: 3px 10px; border: 1px solid currentColor;
+    font-size: 11.5px; font-weight: 800; letter-spacing: .045em;
+  }
+  .pill.type-dia { background: rgba(56,189,248,.14); color: #7dd3fc; }
+  .pill.type-asa { background: rgba(167,139,250,.16); color: #c4b5fd; }
   .test-reply-box {
     background: var(--muted); border: 1px solid var(--border); border-radius: 8px;
     padding: 9px 11px; white-space: pre-wrap; font-size: 13.5px; margin-top: 2px;
@@ -3854,10 +3857,17 @@ _PAGE = """<!doctype html>
     border-left: 3px solid color-mix(in srgb, var(--pc, var(--border)) 60%, var(--border));
     border-radius: 9px; padding: 10px 14px;
   }
-  .history-card .card-head { margin-bottom: 6px; }
+  .history-card .card-head { margin-bottom: 6px; flex-wrap: wrap; }
+  .history-card:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+  .history-actions:not([hidden]) { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .history-actions button {
+    min-height: 44px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 7px;
+    background: var(--accent); color: var(--foreground); font-size: 12px;
+  }
+  .history-actions .history-less { background: transparent; color: var(--muted-foreground); }
   .history-reply { font-size: 13px; white-space: pre-wrap; }
   .history-en { color: var(--info); opacity: .8; font-style: italic; font-size: 12px; margin-top: 3px; white-space: pre-wrap; }
-  .history-error { color: var(--destructive); font-size: 12px; margin-top: 5px; }
+  .history-error { color: var(--destructive); font-size: 12px; margin-top: 5px; overflow-wrap: anywhere; }
   .history-send-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--border); }
   .history-send-note { color: var(--warning); font-size: 11.5px; }
   .btn-cancel-send { flex: none; padding: 7px 11px; border: 1px solid rgba(239,68,68,.4); border-radius: 7px; background: rgba(239,68,68,.1); color: #f87171; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
@@ -4671,12 +4681,17 @@ _PAGE = """<!doctype html>
     <div class="queue-skeleton"><span></span><span></span><span></span></div>
   </div>
 
-  <div class="platform-section">
-    <div class="platform-head"><h2>Recent activity</h2><hr /></div>
+  <section class="platform-section" aria-labelledby="historyHeading">
+    <div class="platform-head"><h2 id="historyHeading">Recent activity</h2><hr /></div>
     <div id="history" class="history-list"><div class="history-card skeleton-card"></div><div class="history-card skeleton-card short"></div></div>
-  </div>
+    <div class="history-actions" id="historyActions" hidden>
+      <button type="button" id="historyMore" aria-controls="history" hidden>Show more</button>
+      <button type="button" id="historyLess" class="history-less" aria-controls="history" hidden>Show less</button>
+    </div>
+  </section>
 </main>
 
+<script src="/static/error-summary.js"></script>
 <script>
 const escapeHtml = (s) => (s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
@@ -4684,7 +4699,7 @@ const escapeHtml = (s) => (s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"
 function toast(title, opts) {
   opts = opts || {};
   const type = opts.type || "info";
-  const detail = opts.detail || "";
+  const detail = type === "error" ? summarizeError(opts.detail) : (opts.detail || "");
   const ms = opts.duration != null ? opts.duration : 4200;
   const root = document.getElementById("toastRoot");
   const el = document.createElement("div");
@@ -5327,6 +5342,7 @@ let liveStatus = {}; // platform -> {state, detail, updated_at}
 
 function detectorFor(name) {
   const s = liveStatus[name];
+  const detail = ["error", "retrying", "recovering"].includes(s?.state) ? summarizeError(s.detail) : s?.detail || "";
   // Additional accounts report telemetry with their human-readable label,
   // while the process APIs key them by their generated account id. Resolve
   // both built-in and added accounts through /api/platforms before deciding
@@ -5363,7 +5379,7 @@ function detectorFor(name) {
     const age = Number.isFinite(updatedMs) ? timeAgo(s.updated_at) : "an unknown time ago";
     return {
       live: true, label: meta.label, color: meta.color,
-      detail: `${s.detail || meta.label} · last update ${age}; process is online`, state: s.state,
+      detail: `${detail || meta.label} · last update ${age}; process is online`, state: s.state,
       retryCount: Number(s.retry_count || 0), warning: s.warning || "", checkpoint: s.checkpoint || "", cancellableSend: !!s.cancellable_send,
     };
   }
@@ -5379,7 +5395,7 @@ function detectorFor(name) {
   }
   const meta = STATE_META[s.state] || { label: s.state, color: "var(--info)" };
   return {
-    live: true, label: meta.label, color: meta.color, detail: s.detail || "", state: s.state,
+    live: true, label: meta.label, color: meta.color, detail, state: s.state,
     retryCount: Number(s.retry_count || 0), warning: s.warning || "", checkpoint: s.checkpoint || "", cancellableSend: !!s.cancellable_send,
   };
 }
@@ -5399,9 +5415,10 @@ function workflowStatusHtml(det) {
     return i ? `<span class="workflow-arrow">→</span>${step}` : step;
   }).join("");
   const details = [];
+  const warning = summarizeError(det.warning);
   if (det.detail) details.push(`<span>${escapeHtml(det.detail)}</span>`);
   if (det.retryCount) details.push(`<span>Retry ${det.retryCount}</span>`);
-  if (det.warning) details.push(`<span class="workflow-warning">${escapeHtml(det.warning)}</span>`);
+  if (warning && warning !== det.detail) details.push(`<span class="workflow-warning">${escapeHtml(warning)}</span>`);
   if (det.checkpoint) details.push(`<span class="workflow-checkpoint">Restart point: ${escapeHtml(det.checkpoint)}</span>`);
   return `<div class="workflow-status"><div class="workflow-steps">${steps}</div>${details.length ? `<div class="workflow-detail">${details.join("")}</div>` : ""}</div>`;
 }
@@ -5460,6 +5477,7 @@ function botHealthOverviewHtml(name) {
     || name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
   const health = botHealthState[platformSlug];
   if (!health) return "";
+  const lastError = summarizeError(health.last_error);
   const componentLabels = {
     chrome: "Chrome",
     moderation_console: "Console",
@@ -5468,7 +5486,7 @@ function botHealthOverviewHtml(name) {
   };
   const components = Object.entries(componentLabels).map(([key, label]) => {
     const component = (health.components || {})[key] || { state: "offline", detail: "" };
-    return `<span class="health-component ${escapeHtml(component.state)}" title="${escapeHtml(component.detail || "")}"><i></i>${label}</span>`;
+    return `<span class="health-component ${escapeHtml(component.state)}" title="${escapeHtml(summarizeError(component.detail))}"><i></i>${label}</span>`;
   }).join("");
   const alerts = (health.alerts || []).map(alert =>
     `<div class="health-alert-item">${escapeHtml(alert.message)}</div>`
@@ -5486,7 +5504,7 @@ function botHealthOverviewHtml(name) {
         <div class="health-metric"><span>Owner</span><strong>${escapeHtml(health.managed_by || "none")}</strong></div>
       </div>
       <div class="health-components">${components}</div>
-      <div class="health-error ${health.last_error ? "" : "none"}">Last error: ${health.last_error ? escapeHtml(health.last_error) : "None"}</div>
+      ${lastError ? `<div class="health-error">Last error: ${escapeHtml(lastError)}</div>` : ""}
       ${alerts ? `<div class="health-alert-list">${alerts}</div>` : ""}
     </div>
   `;
@@ -5663,7 +5681,7 @@ async function runControl(btn, slug, cmd) {
     if (cmd === "pools") {
       closeControlOutput(slug);
     } else {
-      showControlOutput(slug, data.ok ? (data.output || "(no output)") : `Error: ${data.error || res.status}`);
+      showControlOutput(slug, data.ok ? (data.output || "(no output)") : summarizeError(data.error || `HTTP ${res.status}`));
     }
   } catch (e) {
     dismiss();
@@ -6090,7 +6108,7 @@ function autoCardHtml(r) {
         <div class="field-label changed-label">Guard changed it to <span class="lang-tag tag-de">${escapeHtml(replyLanguageCode)} · sent</span></div>
         <div class="de-box">${escapeHtml(r.final_reply)}</div>
       ` : ""}
-      ${r.error ? `<div class="history-error">Error: ${escapeHtml(r.error)}</div>` : ""}
+      ${r.error ? `<div class="history-error">Error: ${escapeHtml(summarizeError(r.error))}</div>` : ""}
     </div>
   `;
 }
@@ -6199,7 +6217,7 @@ function renderSections(pending, autoByPlatform) {
 function historyCardHtml(r) {
   const skipState = r.status === "skip_requested" || r.status === "skipped" || r.status === "transferred";
   return `
-    <div class="history-card" data-id="${r.id}" style="--pc:${colorFor(r.platform)}">
+    <div class="history-card" tabindex="-1" data-id="${r.id}" style="--pc:${colorFor(r.platform)}">
       <div class="card-head">
         <span class="badge">${escapeHtml(r.platform)}</span>
         <span class="status-badge ${r.status}">${r.status}</span>
@@ -6215,7 +6233,7 @@ function historyCardHtml(r) {
           )
         : escapeHtml(r.final_reply || r.reply)}</div>
       ${!skipState && r.reply_en ? `<div class="history-en">${escapeHtml(r.reply_en)}</div>` : ""}
-      ${r.error ? `<div class="history-error">Error: ${escapeHtml(r.error)}</div>` : ""}
+      ${r.error ? `<div class="history-error">Error: ${escapeHtml(summarizeError(r.error))}</div>` : ""}
       ${r.status === "approved" && detectorFor(r.platform).cancellableSend ? `<div class="history-send-actions">
         <span class="history-send-note">Waiting for the send timer</span>
         <button type="button" class="btn-cancel-send" onclick="cancelQueuedSend('${r.id}', this)">Cancel send</button>
@@ -6249,9 +6267,50 @@ async function cancelQueuedSend(id, btn) {
   }
 }
 
+const HISTORY_BATCH_SIZE = 5;
+const historyList = document.getElementById("history");
+const historyActions = document.getElementById("historyActions");
+const historyMore = document.getElementById("historyMore");
+const historyLess = document.getElementById("historyLess");
+let historyItems = [];
+let historyVisibleLimit = HISTORY_BATCH_SIZE;
+
+function renderHistoryList() {
+  const focusedCard = document.activeElement;
+  const focusedId = focusedCard?.parentElement === historyList ? focusedCard.dataset.id : null;
+  const visibleItems = historyItems.slice(0, historyVisibleLimit);
+  historyList.innerHTML = visibleItems.length
+    ? visibleItems.map(historyCardHtml).join("")
+    : '<div class="empty-state">Nothing yet.</div>';
+
+  const nextCount = Math.min(HISTORY_BATCH_SIZE, historyItems.length - visibleItems.length);
+  historyMore.hidden = nextCount === 0;
+  historyLess.hidden = visibleItems.length <= HISTORY_BATCH_SIZE;
+  historyActions.hidden = historyMore.hidden && historyLess.hidden;
+  if (nextCount) historyMore.textContent = `Show ${nextCount} more`;
+
+  if (focusedId) {
+    const card = [...historyList.children].find(item => item.dataset.id === focusedId);
+    (card || (nextCount ? historyMore : historyList.lastElementChild))?.focus({ preventScroll: true });
+  }
+}
+
+historyMore.addEventListener("click", () => {
+  const firstNewIndex = historyVisibleLimit;
+  historyVisibleLimit += HISTORY_BATCH_SIZE;
+  renderHistoryList();
+  historyList.children[firstNewIndex]?.focus();
+});
+
+historyLess.addEventListener("click", () => {
+  historyVisibleLimit = HISTORY_BATCH_SIZE;
+  renderHistoryList();
+  historyMore.focus();
+});
+
 function renderHistory(items) {
-  const el = document.getElementById("history");
-  el.innerHTML = items.length ? items.map(historyCardHtml).join("") : '<div class="empty-state">Nothing yet.</div>';
+  historyItems = items;
+  renderHistoryList();
 
   const sentToday = items.filter(r => (r.status === "sent" || r.status === "approved") && isToday(r.decided_at || r.sent_at)).length;
   const rejectedToday = items.filter(r => r.status === "rejected" && isToday(r.decided_at)).length;
@@ -6617,7 +6676,6 @@ _BOTS_PAGE = r"""<!doctype html>
   .bot-health-component.warning i,.bot-health-component.checking i { background:var(--warning); }
   .bot-health-component.error i,.bot-health-component.blocked i { background:var(--destructive); }
   .bot-health-error,.bot-health-alert { margin-top:7px; padding:6px 7px; border-radius:6px; color:#fca5a5; background:rgba(239,68,68,.08); font-size:10.5px; overflow-wrap:anywhere; }
-  .bot-health-error.none { color:var(--muted-foreground); background:transparent; padding-left:0; }
 
   .start-stop-row { display: flex; gap: 8px; margin-bottom: 14px; }
   button {
@@ -6896,13 +6954,14 @@ _BOTS_PAGE = r"""<!doctype html>
 
 <div class="bots-grid" id="botsGrid"></div>
 
+<script src="/static/error-summary.js"></script>
 <script>
 const escapeHtml = (s) => (s || "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 function toast(title, opts) {
   opts = opts || {};
   const type = opts.type || "info";
-  const detail = opts.detail || "";
+  const detail = type === "error" ? summarizeError(opts.detail) : (opts.detail || "");
   const ms = opts.duration != null ? opts.duration : 4200;
   const root = document.getElementById("toastRoot");
   const el = document.createElement("div");
@@ -6979,10 +7038,11 @@ function botHealthAgeLabel(seconds) {
 
 function botHealthPanelHtml(health) {
   if (!health) return "";
+  const lastError = summarizeError(health.last_error);
   const labels = { chrome:"Chrome", moderation_console:"Console", chameleon:"Chameleon", api:"API" };
   const components = Object.entries(labels).map(([key, label]) => {
     const component = (health.components || {})[key] || { state:"offline", detail:"" };
-    return `<span class="bot-health-component ${escapeHtml(component.state)}" title="${escapeHtml(component.detail || "")}"><i></i>${label}</span>`;
+    return `<span class="bot-health-component ${escapeHtml(component.state)}" title="${escapeHtml(summarizeError(component.detail))}"><i></i>${label}</span>`;
   }).join("");
   const alerts = (health.alerts || []).map(alert =>
     `<div class="bot-health-alert">${escapeHtml(alert.message)}</div>`
@@ -7000,7 +7060,7 @@ function botHealthPanelHtml(health) {
         <div class="bot-health-metric"><span>Owner</span><strong>${escapeHtml(health.managed_by || "none")}</strong></div>
       </div>
       <div class="bot-health-components">${components}</div>
-      <div class="bot-health-error ${health.last_error ? "" : "none"}">Last error: ${health.last_error ? escapeHtml(health.last_error) : "None"}</div>
+      ${lastError ? `<div class="bot-health-error">Last error: ${escapeHtml(lastError)}</div>` : ""}
       ${alerts}
     </div>
   `;
@@ -7121,7 +7181,7 @@ function renderCard(slug, label) {
         <button class="btn-delete" type="button" ${running || busy ? "disabled" : ""} onclick="deleteBot('${slug}')">Delete bot</button>
       </div>` : ""}
 
-      <div class="error-note" id="err-${slug}">${escapeHtml(s.error || "")}</div>
+      <div class="error-note" id="err-${slug}">${escapeHtml(summarizeError(s.error))}</div>
     </div>
   `;
 }
@@ -7260,7 +7320,7 @@ function renderBackgroundUpdate() {
 function showError(slug, msg) {
   state[slug].error = msg;
   const el = document.getElementById(`err-${slug}`);
-  if (el) el.textContent = msg;
+  if (el) el.textContent = summarizeError(msg);
 }
 
 function toggleCredentialPassword(slug, button) {
@@ -7401,7 +7461,7 @@ async function refreshStatus() {
     const data = await res.json();
     for (const p of PLATFORMS) {
       const entry = data[p.label] || data[p.label.toLowerCase()];
-      state[p.slug].liveDetail = entry ? `${entry.state}${entry.detail ? " — " + entry.detail : ""}` : "";
+      state[p.slug].liveDetail = botLiveDetail(entry);
     }
   } catch (e) { /* transient */ }
 
@@ -7418,6 +7478,12 @@ let botsLiveSocket = null;
 let botsLiveConnected = false;
 let botsReconnectDelay = 1000;
 
+function botLiveDetail(entry) {
+  if (!entry) return "";
+  const detail = ["error", "retrying", "recovering"].includes(entry.state) ? summarizeError(entry.detail) : entry.detail;
+  return detail ? `${entry.state} — ${detail}` : entry.state;
+}
+
 function applyBotSnapshot(snapshot) {
   const bots = snapshot.bots || {};
   const statuses = snapshot.status || {};
@@ -7429,7 +7495,7 @@ function applyBotSnapshot(snapshot) {
     state[p.slug].loaded = true;
     if (bot.running || Date.now() - state[p.slug].startingAt > 180_000) state[p.slug].starting = false;
     const entry = statuses[p.label] || statuses[p.label.toLowerCase()];
-    if (entry) state[p.slug].liveDetail = `${entry.state}${entry.detail ? " — " + entry.detail : ""}`;
+    if (entry) state[p.slug].liveDetail = botLiveDetail(entry);
     if (health[p.slug]) state[p.slug].health = health[p.slug];
   }
   renderBackgroundUpdate();

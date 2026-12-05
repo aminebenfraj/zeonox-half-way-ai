@@ -32,7 +32,7 @@ class JustloFrenchPlatformTests(unittest.TestCase):
     def test_french_chameleon_chat_and_reply_card_are_selected(self):
         self.assertEqual(config.chameleon_chat, "Justlo FR")
         self.assertEqual(config.chameleon_workspace_tab, "Justlo FR")
-        self.assertEqual(config.chameleon_html_adapter, "fr_extjs")
+        self.assertEqual(config.chameleon_html_adapter, "justlo_fr_extjs")
         self.assertFalse(config.asa_2_3_nudge_enabled)
         self.assertEqual(config.additional_instructions, "")
         self.assertTrue(
