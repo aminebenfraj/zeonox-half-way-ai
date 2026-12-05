@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import asyncio
+import re
 
 CHAMELEON_WORKSPACE_URL = "https://chamaleon-ai-0c02461b.base44.app/AgentWorkspace"
 
@@ -8,6 +9,11 @@ CHAMELEON_WORKSPACE_URL = "https://chamaleon-ai-0c02461b.base44.app/AgentWorkspa
 # ('Chat wählen...' / 'Chat auswählen...' — the ChatPhantom rebrand uses the
 # latter). Treat any of these — or an empty button — as "no chat yet".
 _CHAT_PLACEHOLDERS = ("select chat", "chat wählen", "wähle einen chat", "chat auswählen")
+_EXTRACTOR_TAB_ALIASES = {
+    "Linduu": ("Linduu US",),
+    "Linduu US": ("Linduu US", "Justlo US", "Justlo"),
+    "Justlo US": ("Justlo US", "Justlo"),
+}
 
 
 def chat_not_selected(combo_text: str) -> bool:
@@ -149,6 +155,18 @@ async def login_chameleon(page, email: str, password: str, platform: str = "", c
     print(f"{tag}Chameleon: ready. URL: {page.url}", flush=True)
 
 
+async def chameleon_extractor_tab(page, platform: str, workspace_tab: str):
+    """Locate the configured extractor or an exact, known label for this platform."""
+    preferred = page.get_by_role("tab", name=workspace_tab, exact=True)
+    aliases = _EXTRACTOR_TAB_ALIASES.get(platform)
+    if not aliases or await preferred.is_visible():
+        return preferred
+
+    # Wait for either label if the workspace is still rendering.
+    labels = "|".join(re.escape(name) for name in (workspace_tab, *aliases))
+    return page.get_by_role("tab", name=re.compile(rf"^(?:{labels})$")).first
+
+
 async def force_extractor_tab(
     page,
     platform: str = "",
@@ -159,7 +177,7 @@ async def force_extractor_tab(
     Returns True if the tab is active afterwards, False if not found.
     """
     tag = f"[{platform}] " if platform else ""
-    extractor_tab = page.get_by_role("tab", name=workspace_tab, exact=True)
+    extractor_tab = await chameleon_extractor_tab(page, platform, workspace_tab)
     if await extractor_tab.count() == 0:
         print(f"{tag}Chameleon: '{workspace_tab}' workspace tab not found on page.", flush=True)
         return False
@@ -343,7 +361,7 @@ async def check_chameleon(
         ok = False
 
     # 4. Chat Extractor tab active
-    extractor_tab = page.get_by_role("tab", name=workspace_tab, exact=True)
+    extractor_tab = await chameleon_extractor_tab(page, platform, workspace_tab)
     if await extractor_tab.count() > 0:
         state = await extractor_tab.get_attribute("data-state")
         tab_ok = state == "active"

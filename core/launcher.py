@@ -7,6 +7,7 @@ import urllib.request
 from pathlib import Path
 
 from dotenv import load_dotenv
+from core.process_lifetime import bind_child_processes_to_exit
 from core.process_visibility import background_runtime_enabled, process_window_kwargs
 
 load_dotenv()
@@ -48,6 +49,7 @@ def is_cdp_ready(port: int) -> bool:
 
 def start_chrome(profile_dir: str, port: int) -> subprocess.Popen:
     chrome = _find_chrome()
+    bind_child_processes_to_exit()
     chrome_args = [
         chrome,
         f"--remote-debugging-port={port}",

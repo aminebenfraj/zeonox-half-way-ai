@@ -62,7 +62,7 @@ from core.bot import (
     _wait_for_scrape_layout,
     pause_flag_path,
 )
-from core.login import login_chameleon, chat_not_selected
+from core.login import chameleon_extractor_tab, chat_not_selected, login_chameleon
 from core.launcher import is_cdp_ready, start_chrome, wait_for_cdp
 from core.approval import (
     request_approval, wait_for_send_clearance, mark_sent, mark_failed,
@@ -726,43 +726,23 @@ class JustloBot:
     async def _ensure_extractor_tab_active(self, tab2) -> bool:
         try:
             tab_name = self.cfg.chameleon_workspace_tab or "Extractor"
-            btn = tab2.get_by_role("tab", name=tab_name, exact=True)
-            # US workspaces have used both labels for the same extractor.
-            # The chat identity is still checked separately; only the extractor
-            # tab label may vary. Never substitute Solo/Team/Quality.
+            btn = await chameleon_extractor_tab(tab2, self.cfg.platform, tab_name)
             us_workspace = self.cfg.platform in {"Justlo US", "Linduu US"}
             try:
                 await btn.wait_for(state="visible", timeout=5_000 if us_workspace else 15_000)
             except PlaywrightTimeout:
-                if us_workspace:
-                    for alias in ("Justlo US", "Justlo"):
-                        candidate = tab2.get_by_role("tab", name=alias, exact=True)
-                        if await candidate.count() and await candidate.is_visible():
-                            self.log(f"Chameleon extractor tab renamed: '{tab_name}' -> '{alias}'")
-                            btn = candidate
-                            break
-                    else:
-                        available = await tab2.get_by_role("tab").all_text_contents()
-                        self.log(f"[WARN] No US extractor tab available; available tabs: {available}")
-                        return False
-                else:
-                    available = await tab2.get_by_role("tab").all_text_contents()
-                    self.log(f"[WARN] Chameleon tab '{tab_name}' unavailable; available tabs: {available}")
-                    return False
-            if await btn.count() > 0:
-                if await btn.get_attribute("data-state") != "active":
-                    await btn.click()
-                    await asyncio.sleep(0.5)
-                active = await btn.get_attribute("data-state") == "active"
-                if active and us_workspace:
-                    # Validate the semantic surface before treating an alias as
-                    # a usable extractor; a renamed unrelated tab must fail.
-                    await tab2.locator(_SEL_HTML_TEXTAREA).wait_for(state="visible", timeout=15_000)
-                    await tab2.locator(_SEL_EXTRACT_BTN).wait_for(state="visible", timeout=15_000)
-                return active
-            else:
-                self.log(f"[WARN] Chameleon workspace tab '{tab_name}' was not found.")
+                available = await tab2.get_by_role("tab").all_text_contents()
+                self.log(f"[WARN] Chameleon tab '{tab_name}' unavailable; available tabs: {available}")
                 return False
+
+            if await btn.get_attribute("data-state") != "active":
+                await btn.click()
+                await asyncio.sleep(0.5)
+            active = await btn.get_attribute("data-state") == "active"
+            if active and (us_workspace or self.cfg.platform == "Linduu"):
+                await tab2.locator(_SEL_HTML_TEXTAREA).wait_for(state="visible", timeout=15_000)
+                await tab2.locator(_SEL_EXTRACT_BTN).wait_for(state="visible", timeout=15_000)
+            return active
         except PlaywrightError as e:
             if _is_fatal(e):
                 raise

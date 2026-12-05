@@ -36,6 +36,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
+from core.process_lifetime import SUPERVISOR_OWNS_CHILDREN, bind_child_processes_to_exit
 from core.process_visibility import apply_current_console_visibility, process_window_kwargs
 
 # Force UTF-8 stdout so bot output with non-ASCII chars (German etc.) prints correctly
@@ -99,7 +100,7 @@ def _launch(platform):
         key: value
         for key, value in dotenv_values(BASE_DIR / ".env").items()
         if value is not None
-    }, "PYTHONIOENCODING": "utf-8"}
+    }, "PYTHONIOENCODING": "utf-8", SUPERVISOR_OWNS_CHILDREN: "1"}
     proc = subprocess.Popen(
         [sys.executable, "-u", "run_bot.py", platform],
         stdout=subprocess.PIPE,
@@ -116,6 +117,7 @@ def _launch(platform):
 
 
 def main():
+    bind_child_processes_to_exit()
     apply_current_console_visibility()
     label = "all" if len(PLATFORMS) == len(ALL_PLATFORMS) else ", ".join(PLATFORMS)
     print(f"{_BOLD}[Launcher] Starting ExtJS bots — {label}{_RESET}\n")

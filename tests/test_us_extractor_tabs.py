@@ -1,4 +1,5 @@
 import unittest
+import re
 from unittest.mock import AsyncMock, Mock, patch
 
 from core.justlo_bot import JustloBot, JustloConfig, PlaywrightTimeout
@@ -17,13 +18,18 @@ class UsExtractorTabTests(unittest.IsolatedAsyncioTestCase):
         bot = JustloBot(JustloConfig(platform=platform, chameleon_workspace_tab=configured))
         page = Mock()
         missing = AsyncMock()
-        missing.wait_for.side_effect = PlaywrightTimeout('Tab was renamed')
-        missing.count.return_value = 0
+        missing.is_visible.return_value = False
         actual_tab = AsyncMock()
-        actual_tab.count.return_value = 1
-        actual_tab.is_visible.return_value = True
         actual_tab.get_attribute.side_effect = ['inactive', 'active']
-        page.get_by_role.side_effect = lambda role, name=None, exact=None: actual_tab if name == actual else missing
+        matches = Mock(first=actual_tab)
+
+        def get_by_role(role, name=None, exact=None):
+            if isinstance(name, re.Pattern) and name.fullmatch(actual):
+                self.assertIsNone(name.fullmatch('Solo'))
+                return matches
+            return missing
+
+        page.get_by_role.side_effect = get_by_role
         surface = AsyncMock()
         page.locator.return_value = surface
 
@@ -37,12 +43,18 @@ class UsExtractorTabTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(platform=platform, actual=actual):
                     await self.check_rename(platform, configured, actual)
 
+    async def test_both_linduu_bots_accept_live_linduu_us_label(self):
+        for platform in ('Linduu', 'Linduu US'):
+            with self.subTest(platform=platform):
+                await self.check_rename(platform, 'Justlo', 'Linduu US')
+
     async def test_missing_extractor_does_not_select_unrelated_tab(self):
         bot = JustloBot(JustloConfig(platform='Linduu US', chameleon_workspace_tab='Justlo'))
         page = Mock()
         missing = AsyncMock()
+        missing.first = missing
+        missing.is_visible.return_value = False
         missing.wait_for.side_effect = PlaywrightTimeout('No extractor')
-        missing.count.return_value = 0
         missing.all_text_contents.return_value = ['Solo', 'Team', 'Qualität']
         page.get_by_role.return_value = missing
         self.assertFalse(await bot._ensure_extractor_tab_active(page))

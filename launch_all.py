@@ -40,6 +40,7 @@ from playwright.async_api import async_playwright
 from dotenv import dotenv_values
 from core.bot import pause_flag_path
 from core.launcher import is_cdp_ready, start_chrome, wait_for_cdp, ensure_approval_server, CONTROL_SERVER_PORT
+from core.process_lifetime import SUPERVISOR_OWNS_CHILDREN, bind_child_processes_to_exit
 from core.login import login_mod_site, login_chameleon, check_chameleon, force_extractor_tab, check_stats
 from core.platforms import (
     DEFAULT_PLATFORM_SLUGS,
@@ -280,7 +281,7 @@ def _stream_output(platform: str, proc: subprocess.Popen):
 
 def _launch_bot(platform: str) -> subprocess.Popen:
     _refresh_env_from_file()
-    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", SUPERVISOR_OWNS_CHILDREN: "1"}
     proc = subprocess.Popen(
         [sys.executable, "-u", "run_bot.py", platform],
         stdout=subprocess.PIPE,
@@ -772,6 +773,7 @@ def run_bots():
 # ── Entry point ────────────────────────────────────────────────────────────────
 
 def main():
+    bind_child_processes_to_exit()
     apply_current_console_visibility()
     label = "all platforms" if PLATFORMS == DEFAULT_PLATFORMS else f"selected: {', '.join(PLATFORMS)}"
     print(f"{_BOLD}[Launcher] ===== Full System Launch — {label} ====={_RESET}\n")

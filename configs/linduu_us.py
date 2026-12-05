@@ -23,8 +23,7 @@ config = JustloConfig(
     chameleon_email=os.environ.get("CHAMELEON_EMAIL", ""),
     chameleon_password=os.environ.get("CHAMELEON_PASSWORD", ""),
     chameleon_chat="Linduu US",
-    # The live "Linduu US" chat exposes Solo/Team/Qualität/Justlo tabs. The
-    # extractor used by this moderation flow is the tab labelled "Justlo".
+    # The extractor can appear under "Linduu US" or an older Justlo label.
     chameleon_workspace_tab="Justlo",
     additional_instructions="",
     # This workspace renders the authoritative sendable card as
