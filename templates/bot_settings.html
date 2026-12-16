@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ label }} settings — Zenox</title>
+  <style>
+    :root{color-scheme:dark;font:15px/1.5 system-ui;background:#09090b;color:#fafafa}
+    *{box-sizing:border-box}main{max-width:760px;margin:auto;padding:28px 18px}
+    h1{margin:18px 0 4px}p,small{color:#a1a1aa}a{color:#c7d2fe}
+    fieldset{margin:22px 0;padding:16px;border:1px solid #3f3f46;border-radius:10px;background:#18181b}
+    legend{padding:0 6px;font-weight:700}label{display:grid;gap:4px;margin:10px 0}
+    input,select,button{padding:10px;border:1px solid #52525b;border-radius:6px;background:#09090b;color:inherit;font:inherit}
+    input,select{width:100%;min-width:0}button{cursor:pointer}button[type=submit]{background:#4338ca}
+    button:disabled,input:disabled{opacity:.55}.row{display:flex;flex-wrap:wrap;gap:12px}
+    .row label{flex:1 1 155px}#status[data-error=true]{color:#fca5a5}
+  </style>
+</head>
+<body>
+<main>
+  <nav><a href="/bots">Back to Bots</a> · <a href="/settings">Shared defaults</a></nav>
+  <h1>{{ label }} settings</h1>
+  <p>Changes apply to {{ label }}. Settings you leave untouched follow the shared defaults.</p>
+  <form id="bot-settings" data-endpoint="{{ url_for('bot_settings', slug=slug) }}">
+    <fieldset disabled>
+      <legend>Chameleon</legend>
+      <label>Chat name <input name="chameleon_chat" required maxlength="150"></label>
+      <label>Extractor tab <input name="chameleon_workspace_tab" required maxlength="150"></label>
+      <small>Use the exact names shown in Chameleon. Restart this bot after changing either field.</small>
+    </fieldset>
+    <fieldset disabled>
+      <legend>Approvals and First Contact</legend>
+      <label>Automatic mode policy
+        <select name="auto_mode_policy">
+          <option value="judge_manual_fallback">Judge, with manual fallback</option>
+          <option value="judge_always_manual">Judge, then always wait for manual approval</option>
+          <option value="judge_regenerate">Judge and regenerate low scores</option>
+          <option value="direct">Use the meeting guard and send without Judge</option>
+        </select>
+      </label>
+      <label>Judge in Manual mode
+        <select name="manual_judge_policy"><option value="enabled">Enabled</option><option value="disabled">Disabled</option></select>
+      </label>
+      <label>First Contact
+        <select name="fc_contact_policy"><option value="skip">Transfer or skip</option><option value="answer">Answer normally</option></select>
+      </label>
+      <small>Set Manual or Automatic mode using the Approval switch on the bot card.</small>
+    </fieldset>
+    <fieldset disabled>
+      <legend>Send timer</legend>
+      <label>Timing
+        <select name="send_delay_mode"><option value="random">Random range</option><option value="fixed">Fixed delay</option></select>
+      </label>
+      <div class="row">
+        <label>Fixed seconds <input name="send_delay_seconds" type="number" min="0" max="300" step="1" required></label>
+        <label>Random minimum seconds <input name="send_delay_random_min" type="number" min="0" max="300" step="1" required></label>
+        <label>Random maximum seconds <input name="send_delay_random_max" type="number" min="0" max="300" step="1" required></label>
+      </div>
+    </fieldset>
+    <div class="row">
+      <button type="submit" disabled>Save bot settings</button>
+      <button type="button" id="reset" disabled>Reset to defaults</button>
+    </div>
+    <p id="status" role="status">Loading settings…</p>
+  </form>
+</main>
+<script>
+const form = document.getElementById("bot-settings");
+const status = document.getElementById("status");
+const reset = document.getElementById("reset");
+const controls = form.querySelectorAll("fieldset, button");
+let saved;
+
+function syncTiming() {
+  const fixed = form.elements.send_delay_mode.value === "fixed";
+  form.elements.send_delay_seconds.disabled = !fixed;
+  form.elements.send_delay_random_min.disabled = fixed;
+  form.elements.send_delay_random_max.disabled = fixed;
+}
+
+async function update(method, changes) {
+  controls.forEach(control => control.disabled = true);
+  status.dataset.error = "false";
+  try {
+    const response = await fetch(form.dataset.endpoint, {
+      method,
+      headers: changes ? {"Content-Type": "application/json"} : {},
+      body: changes ? JSON.stringify(changes) : undefined,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not load or save settings.");
+    saved = result;
+    for (const [key, value] of Object.entries(result)) form.elements[key].value = value;
+    const workspaceChanged = changes && Object.keys(changes).some(key => key.startsWith("chameleon_"));
+    if (method === "DELETE") status.textContent = "Defaults restored. Restart the bot to reload its Chameleon settings.";
+    else if (workspaceChanged) status.textContent = "Settings saved. Restart the bot to reload its Chameleon settings.";
+    else status.textContent = method === "POST" ? "Settings saved." : "";
+  } catch (error) {
+    status.dataset.error = "true";
+    status.textContent = error.message;
+  } finally {
+    controls.forEach(control => control.disabled = !saved);
+    if (saved) syncTiming();
+  }
+}
+
+form.elements.send_delay_mode.addEventListener("change", syncTiming);
+form.addEventListener("submit", event => {
+  event.preventDefault();
+  const changes = Object.fromEntries([...new FormData(form)]
+    .filter(([key, value]) => value !== String(saved[key])));
+  if (Object.keys(changes).length) update("POST", changes);
+  else status.textContent = "No changes to save.";
+});
+reset.addEventListener("click", () => update("DELETE"));
+update("GET");
+</script>
+</body>
+</html>

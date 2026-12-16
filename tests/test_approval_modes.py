@@ -21,7 +21,7 @@ class ApprovalModesTests(unittest.TestCase):
         self.stack.enter_context(patch.object(server, '_translate_de_en', return_value=None))
         self.stack.enter_context(patch.object(server, '_analyze_meeting_alert', return_value={'ok': True}))
         self.settings = {'auto_mode_policy': 'judge_manual_fallback', 'manual_judge_policy': 'enabled'}
-        self.stack.enter_context(patch.object(server, 'get_runtime_settings', side_effect=lambda: self.settings))
+        self.stack.enter_context(patch.object(server, 'get_runtime_settings', side_effect=lambda platform='': self.settings))
         self.guard = self.stack.enter_context(patch.object(server, '_classify_message_with_groq', return_value={'ok': True, 'contains_meeting': False, 'action': 'approve', 'reply': ''}))
         self.judge = self.stack.enter_context(patch.object(server, '_judge_reply'))
         self.stack.enter_context(patch.object(server._judge_pool, 'submit', side_effect=lambda function, *args: function(*args)))
@@ -72,6 +72,35 @@ class ApprovalModesTests(unittest.TestCase):
                     request_id = self.create(platform)
                     self.assertEqual(server._requests[request_id]['status'], expected)
                     self.client.post('/api/mode/override', json={'platform': platform.slug, 'mode': 'default'})
+
+    def test_saved_bot_policies_drive_automatic_and_manual_decisions(self):
+        import tempfile
+        from pathlib import Path
+        from core import runtime_settings
+        from core.platforms import PLATFORM_BY_SLUG
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            with patch.object(runtime_settings, "SETTINGS_PATH", path), patch.object(
+                server, "get_runtime_settings", wraps=runtime_settings.get_runtime_settings
+            ):
+                for slug in sorted(runtime_settings.BOT_SETTINGS_PLATFORMS):
+                    with self.subTest(bot=slug):
+                        platform = PLATFORM_BY_SLUG[slug]
+                        runtime_settings.update_bot_settings(slug, {
+                            "auto_mode_policy": "direct", "manual_judge_policy": "disabled",
+                        })
+                        server._requests.clear()
+                        self.judge.reset_mock()
+                        server._mode = "auto"
+                        request_id = self.create(platform)
+                        self.assertEqual(server._requests[request_id]["status"], "approved")
+                        server._requests.clear()
+                        server._mode = "manual"
+                        request_id = self.create(platform)
+                        self.assertEqual(server._requests[request_id]["status"], "pending")
+                        self.judge.assert_not_called()
+                        runtime_settings.update_bot_settings(slug, None)
 
     def test_manual_approve_uses_edited_reply_for_every_bot(self):
         self.settings.update(manual_judge_policy='disabled')

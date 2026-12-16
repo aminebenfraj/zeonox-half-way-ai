@@ -49,6 +49,7 @@ from core.platforms import (
     SELF_MANAGED_PLATFORM_SLUGS,
 )
 from core.platform_operations import run_browser_operation
+from core.runtime_settings import apply_bot_workspace
 from core.process_visibility import (
     apply_current_console_visibility,
     background_runtime_enabled,
@@ -69,7 +70,7 @@ def _platform_config(name: str):
     _refresh_env_from_file()
     module_name = f"configs.{name}"
     module = reload(sys.modules[module_name]) if module_name in sys.modules else import_module(module_name)
-    return module.config
+    return apply_bot_workspace(module.config)
 
 # React platforms need Chrome started + mod-site/chameleon login done for them
 # (Phases 1–2 below). The self-managed ones bring up their own Chrome and log
@@ -89,6 +90,7 @@ _CLI_ALIASES = {
     "linduuus": "linduu_us", "lus": "linduu_us",
     "just": "justlo", "gnox": "gnoxx", "justfr": "justlo_fr", "fr": "justlo_fr",
     "justus": "justlo_us", "jus": "justlo_us",
+    "justuk": "justlo_uk", "juk": "justlo_uk",
 }
 
 def _resolve_platforms(args: list[str]) -> list[str]:
@@ -347,7 +349,7 @@ def run_bots():
             targets = [n for n in KNOWN_PLATFORMS if n not in stopped] if target == "all" else [target]
             return [n for n in targets if n in KNOWN_PLATFORMS], KNOWN_PLATFORMS
         if cmd == "pools":
-            options = ["justlo", "linduu", "linduu_us", "gnoxx", "justlo_fr", "justlo_us"]
+            options = ["justlo", "linduu", "linduu_us", "gnoxx", "justlo_fr", "justlo_us", "justlo_uk"]
             targets = options if target == "all" else [target]
             return [n for n in targets if n in options], options
         if cmd in ("checkins", "checkin", "ins"):

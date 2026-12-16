@@ -13,6 +13,7 @@ _EXTRACTOR_TAB_ALIASES = {
     "Linduu": ("Linduu US",),
     "Linduu US": ("Linduu US", "Justlo US", "Justlo"),
     "Justlo US": ("Justlo US", "Justlo"),
+    "Justlo UK": ("Justlo US", "Justlo"),
 }
 
 
@@ -159,7 +160,7 @@ async def chameleon_extractor_tab(page, platform: str, workspace_tab: str):
     """Locate the configured extractor or an exact, known label for this platform."""
     preferred = page.get_by_role("tab", name=workspace_tab, exact=True)
     aliases = _EXTRACTOR_TAB_ALIASES.get(platform)
-    if not aliases or await preferred.is_visible():
+    if not aliases or workspace_tab not in ("Justlo", *aliases) or await preferred.is_visible():
         return preferred
 
     # Wait for either label if the workspace is still rendering.

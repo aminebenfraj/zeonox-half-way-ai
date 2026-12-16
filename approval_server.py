@@ -73,8 +73,15 @@ from core.bot_accounts import (
     update_account,
 )
 from core.bot import pause_flag_path
-from core.platform_operations import run_browser_operation
-from core.runtime_settings import get_runtime_settings, update_runtime_settings
+from core.platform_operations import fresh_platform_config, run_browser_operation
+from core.runtime_settings import (
+    BOT_SETTINGS_KEYS,
+    BOT_SETTINGS_PLATFORMS,
+    BOT_WORKSPACE_KEYS,
+    get_runtime_settings,
+    update_bot_settings,
+    update_runtime_settings,
+)
 from core.process_visibility import apply_current_console_visibility, process_window_kwargs
 from core.reply_text import strip_disallowed_reply_punctuation
 from core.judge_prompt import (
@@ -325,12 +332,14 @@ _SELF_MANAGED_CDP_PORTS = {
     "gnoxx": 9231,
     "justlo_fr": 9233,
     "justlo_us": 9235,
+    "justlo_uk": 9236,
 }
 _BUILTIN_CDP_PORTS = {
     "gold": 9222, "diamond": 9223, "platin": 9224, "s69": 9225,
     "gold2": 9226, "xkuss": 9227, "ml": 9228, "justlo": 9229,
     "linduu": 9230, "gnoxx": 9231, "gold3": 9232, "justlo_fr": 9233, "justlo_us": 9235,
     "linduu_us": 9234,
+    "justlo_uk": 9236,
 }
 _PLATFORM_CREDENTIAL_ENV = {
     platform.slug: (
@@ -340,6 +349,7 @@ _PLATFORM_CREDENTIAL_ENV = {
     for platform in PLATFORMS
 }
 _bot_procs: dict[str, subprocess.Popen] = {}
+_standalone_start_lock = threading.Lock()
 _stop_all_lock = threading.Lock()
 
 
@@ -386,9 +396,14 @@ def _pid_is_running(pid: int | None) -> bool:
 
 def _reported_bot_pid(platform: str) -> int | None:
     """Read the latest PID reported by this platform's worker telemetry."""
+    identifier = platform.strip().casefold()
+    registered_platform = PLATFORM_BY_SLUG.get(identifier)
+    names = {identifier}
+    if registered_platform:
+        names.add(registered_platform.label.casefold())
     with _lock:
         entry = next(
-            (value for key, value in _status.items() if key.strip().lower() == platform),
+            (value for key, value in _status.items() if key.strip().casefold() in names),
             None,
         )
         raw_pid = entry.get("pid") if entry else None
@@ -1198,20 +1213,34 @@ def bots_start(platform):
     status = _all_bot_statuses()[platform]
     if status["running"]:
         return jsonify({"ok": False, "error": f"{platform} is already running ({status['managed_by']})"}), 409
-    if account is not None:
+    control = _control_status_cached()
+    launcher_platforms = control.get("all_platforms")
+    # A running launcher can predate a self-managed bot added to the dashboard.
+    # Start that bot directly instead of interrupting the existing workers.
+    needs_standalone = (
+        platform in SELF_MANAGED_PLATFORMS
+        and control.get("available")
+        and isinstance(launcher_platforms, list)
+        and platform not in launcher_platforms
+    )
+    if account is not None or needs_standalone:
+        entrypoint = "run_account_bot.py" if account is not None else "run_bot.py"
         try:
-            proc = subprocess.Popen(
-                [sys.executable, "-u", str(_BASE_DIR / "run_account_bot.py"), platform],
-                cwd=str(_BASE_DIR),
-                **process_window_kwargs(visible_new_console=True),
-            )
-            _bot_procs[platform] = proc
+            with _standalone_start_lock:
+                status = _all_bot_statuses()[platform]
+                if status["running"]:
+                    return jsonify({"ok": False, "error": f"{platform} is already running"}), 409
+                proc = subprocess.Popen(
+                    [sys.executable, "-u", str(_BASE_DIR / entrypoint), platform],
+                    cwd=str(_BASE_DIR),
+                    **process_window_kwargs(visible_new_console=True),
+                )
+                _bot_procs[platform] = proc
         except Exception as error:
             return jsonify({"ok": False, "error": f"Could not start bot: {error}"}), 500
         _bump_state()
         return jsonify({"ok": True, "starting": True, "pid": proc.pid}), 202
 
-    control = _control_status_cached()
     if control.get("available"):
         data, status_code = _launcher_client.command("start", platform)
         return jsonify(data), status_code
@@ -1507,7 +1536,7 @@ def _reply_language_for_platform(platform: str) -> tuple[str, str]:
     platform_type = _platform_type_for_runtime_name(platform)
     if platform_type == "justlo_fr":
         return "French", "FR"
-    if platform_type in {"linduu_us", "justlo_us"}:
+    if platform_type in {"linduu_us", "justlo_us", "justlo_uk"}:
         return "English", "EN"
     return "German", "DE"
 
@@ -2231,7 +2260,7 @@ def create_request():
     conversation_direction = alert_result.get("direction", "") if alert_result["ok"] else ""
     conversation_client_expectation = alert_result.get("client_expectation", "") if alert_result["ok"] else ""
 
-    runtime_settings = get_runtime_settings()
+    runtime_settings = get_runtime_settings(platform)
     auto_policy = runtime_settings["auto_mode_policy"]
     with _lock:
         # A platform's own override (set on /bots) wins over the dashboard's
@@ -2431,6 +2460,30 @@ def get_mode():
 def get_settings():
     """Return operator policies shared by every platform process."""
     return jsonify(get_runtime_settings())
+
+
+@app.route("/api/bots/<slug>/settings", methods=["GET", "POST", "DELETE"])
+def bot_settings(slug):
+    if slug not in BOT_SETTINGS_PLATFORMS:
+        return jsonify({"error": "Unknown bot settings"}), 404
+    try:
+        if request.method == "POST":
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict):
+                return jsonify({"error": "Settings must be a JSON object"}), 400
+            update_bot_settings(slug, body)
+        elif request.method == "DELETE":
+            update_bot_settings(slug, None)
+        config = fresh_platform_config(slug)
+        settings = get_runtime_settings(slug)
+        return jsonify({
+            **{key: settings[key] for key in BOT_SETTINGS_KEYS},
+            **{key: getattr(config, key) for key in BOT_WORKSPACE_KEYS},
+        })
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    except OSError:
+        return jsonify({"error": "Could not read or save bot settings"}), 500
 
 
 @app.route("/api/settings/justlo-us", methods=["GET", "POST"])
@@ -3192,7 +3245,7 @@ def control_command():
         return jsonify({"ok": False, "error": "cmd is required"}), 400
     if target != "all" and target not in PLATFORM_BY_SLUG and get_account(target) is None:
         return jsonify({"ok": False, "error": f"unknown platform '{target}'"}), 404
-    if cmd == "pools" and target not in {"justlo", "linduu", "linduu_us", "gnoxx", "justlo_fr", "justlo_us"}:
+    if cmd == "pools" and target not in {"justlo", "linduu", "linduu_us", "gnoxx", "justlo_fr", "justlo_us", "justlo_uk"}:
         return jsonify({
             "ok": False,
             "error": "Pools is available only for Justlo-family moderation consoles",
@@ -3251,7 +3304,7 @@ def control_command():
     # Pools is always handled by the current dashboard code so it works even
     # when the long-running launcher predates this command. Other browser
     # operations stay local only when launcher control is unavailable.
-    if cmd == "pools" or (cmd in ("fix", "chameleon", "extractor") and target in {"justlo_fr", "linduu_us", "justlo_us"}) or (
+    if cmd == "pools" or (cmd in ("fix", "chameleon", "extractor") and target in {"justlo_fr", "linduu_us", "justlo_us", "justlo_uk"}) or (
         not control_available and cmd in ("fix", "chameleon", "extractor")
     ):
         statuses = _all_bot_statuses()
@@ -5094,7 +5147,7 @@ const ACTION_MESSAGES = {
   skip:    { verb: "Transferring", done: "Transfer requested — the bot will skip only if nobody is online", type: "warning" },
 };
 
-const SKIPPABLE_CARD_PLATFORMS = new Set(["xkuss", "justlo", "linduu", "linduu us", "gnoxx", "justlo fr", "justlo us"]);
+const SKIPPABLE_CARD_PLATFORMS = new Set(["xkuss", "justlo", "linduu", "linduu us", "gnoxx", "justlo fr", "justlo us", "justlo uk"]);
 
 async function act(id, action, body, btn) {
   // Disable the whole card's action row (not just the clicked button) so a
@@ -5628,7 +5681,7 @@ const CTRL_BUTTONS = [
   { cmd: "fix",       label: "Fix" },
   { cmd: "stop",      label: "Stop", cls: "danger" },
 ];
-const POOLS_PLATFORMS = new Set(["justlo", "linduu", "linduu_us", "gnoxx", "justlo_fr", "justlo_us"]);
+const POOLS_PLATFORMS = new Set(["justlo", "linduu", "linduu_us", "gnoxx", "justlo_fr", "justlo_us", "justlo_uk"]);
 
 async function refreshControlStatus() {
   try {
@@ -6129,9 +6182,9 @@ function renderSections(pending, autoByPlatform) {
   const order = [...knownPlatforms];
   for (const name of byPlatform.keys()) if (!order.includes(name)) order.push(name);
   if (showAuto) for (const name of autoByPlatform.keys()) if (!order.includes(name)) order.push(name);
-  const runningOrder = order.filter(name => detectorFor(name).live);
+  const visibleOrder = order.filter(name => detectorFor(name).live || byPlatform.has(name));
 
-  document.getElementById("sections").innerHTML = runningOrder.length ? runningOrder.map(name => {
+  document.getElementById("sections").innerHTML = visibleOrder.length ? visibleOrder.map(name => {
     const items = byPlatform.get(name) || [];
     const autoItems = showAuto ? (autoByPlatform.get(name) || []) : [];
     const id = slug(name);
@@ -6175,7 +6228,7 @@ function renderSections(pending, autoByPlatform) {
   }).join("") : '<div class="empty-state">No bots are running. Start one from the Bots page.</div>';
 
   // Sidebar nav, same order.
-  document.getElementById("navList").innerHTML = runningOrder.map(name => {
+  document.getElementById("navList").innerHTML = visibleOrder.map(name => {
     const count = (byPlatform.get(name) || []).length;
     const pc = colorFor(name);
     const det = detectorFor(name);
@@ -6363,7 +6416,7 @@ function applySnapshot(data) {
   // The request store, not detector telemetry, owns approval visibility.
   // Filtering here used to make valid cards disappear during restarts,
   // telemetry gaps, and for additional accounts whose label differs from id.
-  const pendingList = (data.pending || []).filter(r => detectorFor(r.platform).live);
+  const pendingList = data.pending || [];
   const currentPendingIds = new Set(pendingList.map(r => r.id));
   if (knownPendingIds !== null) {
     for (const id of currentPendingIds) {
@@ -7170,7 +7223,7 @@ function renderCard(slug, label) {
         </div>
       </details>
 
-      ${slug === "justlo_us" ? '<p><a href="/settings#justlo-us">Justlo US workspace settings</a></p>' : ""}
+      ${platformInfo.hasSettings ? `<p><a href="/bots/${slug}/settings">Bot settings</a></p>` : ""}
       <details class="steps-block" ${s.stepsOpen ? "open" : ""} ontoggle="state['${slug}'].stepsOpen = this.open">
         <summary>What happens, step by step</summary>
         <ol class="steps-list">${steps.map(st => `<li>${escapeHtml(st)}</li>`).join("")}</ol>
@@ -7572,6 +7625,7 @@ def bots_page():
             "label": platform.label,
             "color": colors[platform.slug],
             "selfManaged": platform.self_managed,
+            "hasSettings": platform.slug in BOT_SETTINGS_PLATFORMS,
         }
         for platform in PLATFORMS
     ]
@@ -7599,6 +7653,13 @@ def api_keys_page():
 @app.get("/settings")
 def settings_page():
     return render_template("settings.html")
+
+
+@app.get("/bots/<slug>/settings")
+def bot_settings_page(slug):
+    if slug not in BOT_SETTINGS_PLATFORMS:
+        return "Unknown bot settings", 404
+    return render_template("bot_settings.html", slug=slug, label=platform_label(slug))
 
 
 @app.get("/judge-prompt")

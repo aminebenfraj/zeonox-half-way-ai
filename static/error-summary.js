@@ -7,6 +7,9 @@ function summarizeError(value) {
     .replace(/^Error:\s*/i, "")
     .trim();
 
+  if (/target page, context or browser has been closed/i.test(headline)) {
+    return "Chrome or the bot’s tab closed while it was working.";
+  }
   if (/^(?:Locator|ElementHandle)\.\w+:\s*Timeout\b/i.test(headline)) {
     return "A page control didn’t respond in time.";
   }

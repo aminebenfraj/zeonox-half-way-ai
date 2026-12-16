@@ -24,6 +24,8 @@ using login_chameleon() from core/login.py.
 
 import asyncio
 
+from playwright.async_api import TimeoutError as PlaywrightTimeout
+
 # ── Page states returned by classify_page() ─────────────────────────────────────
 PAGE_LOGIN     = "login"      # logged out — the landing page / login modal is showing
 PAGE_COMMUNITY = "community"  # logged in but on justlo.de community, not the console yet
@@ -245,7 +247,7 @@ async def _do_login(page, cfg, tag: str):
     print(f"{tag}login submitted. URL: {page.url}", flush=True)
 
 
-async def _open_console(page, cfg, tag: str):
+async def _open_console(page, cfg, tag: str, *, keep_popup: bool = False):
     """Reach the ExtJS moderation console from the community home.
 
     linduu (cfg.console_via_goto) hides 'Mod' inside a 'Mehr' dropdown and stacks
@@ -269,6 +271,18 @@ async def _open_console(page, cfg, tag: str):
         link = page.locator(cfg.sel_mod_link)
         try:
             await link.first.wait_for(state="visible", timeout=10_000)
+            if keep_popup:
+                await link.first.evaluate("(el) => el.closest('a')?.setAttribute('target', '_blank')")
+                async with page.expect_popup(timeout=10_000) as opened:
+                    await link.first.click()
+                console = await opened.value
+                await console.wait_for_load_state("domcontentloaded", timeout=20_000)
+                toolbar = console.locator(f"{cfg.sel_play_btn}, {cfg.sel_pause_btn}")
+                try:
+                    await toolbar.first.wait_for(state="attached", timeout=10_000)
+                except PlaywrightTimeout:
+                    pass  # The caller can still navigate this tab to the console URL.
+                return console
             # Justlo FR renders ``Alter Mod`` as a new-tab link. Keep the
             # normal Justlo/Linduu flow in one authoritative tab; otherwise the
             # bot can later match and scrape the leftover community page.
@@ -299,6 +313,7 @@ async def _open_console(page, cfg, tag: str):
     except Exception:
         pass
     await asyncio.sleep(1.5)
+    return page
 
 
 async def press_play(page, cfg, tag: str = "") -> bool:
@@ -345,7 +360,7 @@ async def press_play(page, cfg, tag: str = "") -> bool:
 
 # ── Public entry points ─────────────────────────────────────────────────────────
 
-async def login_justlo(page, cfg, platform: str = ""):
+async def login_justlo(page, cfg, platform: str = "", *, keep_popup: bool = False):
     """Bring tab1 to the moderation console with the scanner running.
 
     Idempotent: it inspects the current surface and runs only the steps still
@@ -372,7 +387,7 @@ async def login_justlo(page, cfg, platform: str = ""):
 
     # 2. Community home -> open the console via the 'Mod' link.
     if state == PAGE_COMMUNITY:
-        await _open_console(page, cfg, tag)
+        page = await _open_console(page, cfg, tag, keep_popup=keep_popup)
         state = await classify_page(page, cfg)
 
     # 3. In the console (WAITING/CHAT) -> make sure the scanner is running.
@@ -385,6 +400,7 @@ async def login_justlo(page, cfg, platform: str = ""):
         await page.goto(cfg.mod_url, wait_until="domcontentloaded", timeout=30_000)
         await asyncio.sleep(1.5)
         await press_play(page, cfg, tag)
+    return page
 
 
 async def go_console(page, cfg, platform: str = ""):

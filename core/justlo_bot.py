@@ -70,7 +70,7 @@ from core.approval import (
     ApprovalCancelled, ApprovalRejected, ApprovalSkipped,
 )
 from core.chameleon_data import read_extracted_data
-from core.runtime_settings import get_runtime_settings
+from core.runtime_settings import apply_bot_workspace, get_runtime_settings
 from core.send_delay import get_send_delay_seconds
 from core.justlo_login import (
     login_justlo,
@@ -483,7 +483,7 @@ _PHASE_LABELS = {
 
 class JustloBot:
     def __init__(self, config: JustloConfig):
-        self.cfg = config
+        self.cfg = apply_bot_workspace(config)
         self._last_phase = None   # last logged phase, so we only log on change
         self._last_sig   = None   # signature of the last conversation we handled
 
@@ -608,6 +608,8 @@ class JustloBot:
         selected = ranked[0][1]
         if close_duplicates:
             for _, duplicate in ranked[1:]:
+                if self.cfg.platform == "Justlo UK" and "community-mod" not in duplicate.url.casefold():
+                    continue
                 try:
                     self.log(f"Closing duplicate platform tab -> {duplicate.url[:80]}")
                     await duplicate.close()
@@ -727,7 +729,7 @@ class JustloBot:
         try:
             tab_name = self.cfg.chameleon_workspace_tab or "Extractor"
             btn = await chameleon_extractor_tab(tab2, self.cfg.platform, tab_name)
-            us_workspace = self.cfg.platform in {"Justlo US", "Linduu US"}
+            us_workspace = self.cfg.platform in {"Justlo US", "Justlo UK", "Linduu US"}
             try:
                 await btn.wait_for(state="visible", timeout=5_000 if us_workspace else 15_000)
             except PlaywrightTimeout:
@@ -1399,7 +1401,7 @@ class JustloBot:
             await textarea.click()
             await textarea.fill(reply)
             await self._nudge_message_box(tab1)
-            wait = get_send_delay_seconds()
+            wait = get_send_delay_seconds(self.cfg.platform)
             self.log(f"Reply pasted ({len(reply)} chars) — sending in {wait}s...")
             updated_reply, send_cancel_revision = await wait_for_send_clearance(
                 approval_id, self.cfg.platform, wait, send_cancel_revision
@@ -1580,7 +1582,10 @@ class JustloBot:
             await self._dismiss_failure_popup(tab1)
             self.log("Logging in to justlo and opening the console (Play)...")
             try:
-                await login_justlo(tab1, self.cfg, self.cfg.platform)
+                tab1 = await login_justlo(
+                    tab1, self.cfg, self.cfg.platform,
+                    keep_popup=self.cfg.platform == "Justlo UK",
+                )
             except Exception as error:
                 await report_status(
                     self.cfg.platform,
@@ -1767,7 +1772,7 @@ class JustloBot:
                     if not is_fc and not extracted["last_message"]:
                         raise RuntimeError("Chameleon conversation has no last message; refusing to generate without context")
 
-                    fc_policy = get_runtime_settings()["fc_contact_policy"]
+                    fc_policy = get_runtime_settings(self.cfg.platform)["fc_contact_policy"]
                     if is_fc and fc_policy == "skip":
                         # Chameleon is the sole authority on First Contact — hand over
                         # only when it says so, never based on the local DOM grid.

@@ -22,7 +22,7 @@
 <body>
 <main>
   <header class="top">
-    <div><p class="eyebrow">Zenox settings</p><h1>Automation Settings</h1><p>Configure chat decisions, First Contact handling, and message timing.</p></div>
+    <div><p class="eyebrow">Zenox settings</p><h1>Automation Settings</h1><p>Set shared defaults for chat decisions, First Contact, and message timing. Use the Bots page to override them for an individual bot.</p></div>
     <nav class="actions"><a href="/">Approval Queue</a><a href="/bots">Bots</a><a href="/api-keys">API Keys</a></nav>
   </header>
 
@@ -38,7 +38,7 @@
   </section>
 
   <section class="section">
-    <div class="section-head"><h2>Automatic-mode decision policy</h2><p>This affects every platform that is currently set to Automatic mode.</p><span class="scope">All platform chats</span></div>
+    <div class="section-head"><h2>Automatic-mode decision policy</h2><p>Default decision policy for bots in Automatic mode.</p></div>
     <div class="options" id="autoOptions">
       <label class="option"><input type="radio" name="auto_mode_policy" value="judge_manual_fallback"><span><strong>Judge + manual fallback — current behavior</strong><small>A 10/10 reply sends automatically. A lower score or unavailable Judge waits in Approval Queue.</small></span></label>
       <label class="option"><input type="radio" name="auto_mode_policy" value="judge_always_manual"><span><strong>Judge + always manual approval</strong><small>Mistral scores and analyzes every reply, but never sends or rejects it automatically. You must approve every reply in Approval Queue, even when it scores 10/10.</small></span></label>

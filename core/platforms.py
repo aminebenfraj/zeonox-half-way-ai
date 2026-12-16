@@ -38,6 +38,7 @@ PLATFORMS = (
     Platform("gnoxx", "Gnoxx", "#a78bfa", self_managed=True),
     Platform("justlo_fr", "Justlo FR", "#fda4af", self_managed=True),
     Platform("justlo_us", "Justlo US", "#facc15", self_managed=True, enabled_by_default=False),
+    Platform("justlo_uk", "Justlo UK", "#38bdf8", self_managed=True, enabled_by_default=False),
 )
 
 PLATFORM_BY_SLUG = {platform.slug: platform for platform in PLATFORMS}
