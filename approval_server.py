@@ -3288,7 +3288,7 @@ def control_command():
         try:
             from core.checkinall import gather_and_write, load_latest_result
             platforms = ["gold", "gold2", "diamond", "platin", "s69", "ml",
-                         "xkuss", "justlo", "linduu", "linduu_us", "gnoxx", "justlo_fr", "justlo_us"]
+                         "xkuss", "justlo", "linduu", "linduu_us", "gnoxx", "justlo_fr", "justlo_us", "justlo_uk"]
             text, path = asyncio.run(gather_and_write(platforms))
             return jsonify({
                 "ok": True,
@@ -5855,6 +5855,7 @@ function renderCheckinResult(result) {
     ["Gnoxx", componentValue("gnoxx")],
     ["Justlo FR", componentValue("justlo_fr")],
     ["Justlo US", componentValue("justlo_us")],
+    ["Justlo UK", componentValue("justlo_uk")],
   ];
   document.getElementById("earningsBreakdown").innerHTML = parts.map(([label, value]) => {
     const width = value == null || total <= 0 ? 0 : Math.max(2, Math.min(100, Number(value) / total * 100));

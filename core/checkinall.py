@@ -5,13 +5,14 @@ The dashboard's ``Check-in All`` button is the automated version of
 
     goldins
     + (xkussins * 0.20 * 3.4)
-    + ((justloins + linduuins + linduu_usins + gnoxxins + justlo_frins) * 0.17 * 3.4)
+    + ((justloins + linduuins + linduu_usins + gnoxxins + justlo_frins
+        + justlo_usins + justlo_ukins) * 0.17 * 3.4)
 
 ``goldins`` is the already-converted subtotal from the React/Gold-family
 accounts (their Ins and ASA Outs use the existing 0.15/0.05 rates). Xkuss is
 read from the ``oldview_inout.php`` account link. Justlo, Linduu, and Gnoxx are
 read from the ``Im Monat`` counter in their shared ExtJS moderation console;
-the same calculation applies to Justlo FR.
+the same calculation applies to Justlo FR, Justlo US, and Justlo UK.
 
 Missing counters are reported as UNAVAILABLE and never silently replaced with
 zero or an old value. In that case the report shows a known subtotal and marks
@@ -42,12 +43,12 @@ ASA_OUT_VALUE = ASA_OUT_RATE * FX
 XKUSS_VALUE = XKUSS_RATE * FX
 SHARED_VALUE = SHARED_RATE * FX
 
-FORMULA_VERSION = 6
+FORMULA_VERSION = 7
 NOTE_PATH = Path.home() / "Desktop" / "checkinall.txt"
 STATE_PATH = Path(__file__).resolve().parent.parent / ".checkinall_state.json"
 
 REACT_NAMES = {"gold", "gold2", "diamond", "platin", "s69", "ml"}
-SHARED_NAMES = ("justlo", "linduu", "linduu_us", "gnoxx", "justlo_fr", "justlo_us")
+SHARED_NAMES = ("justlo", "linduu", "linduu_us", "gnoxx", "justlo_fr", "justlo_us", "justlo_uk")
 
 
 def _react_money(ins: int, asa_outs: int) -> float:
@@ -100,6 +101,10 @@ def load_latest_result() -> dict | None:
             if result.get(key) is not None:
                 result[key] = float(result[key]) - bonus
         result.update(daily_estimate=None, delta_since_previous=None, previous_timestamp=None)
+        if not any(row.get("name") == "justlo_uk" for row in result.get("rows", [])):
+            result.update(complete=False, money=None)
+            result["missing"] = [*result.get("missing", []), "Justlo UK"]
+            result["platform_count"] = result.get("platform_count", 0) + 1
     return result
 
 
@@ -174,12 +179,7 @@ def _build_note(rows: list[dict]) -> str:
     variable_lines = [
         gold_line,
         variable_line("xkussins", xkussins, XKUSS_RATE),
-        variable_line("justloins", shared_values["justlo"], SHARED_RATE),
-        variable_line("linduuins", shared_values["linduu"], SHARED_RATE),
-        variable_line("linduu_usins", shared_values["linduu_us"], SHARED_RATE),
-        variable_line("gnoxxins", shared_values["gnoxx"], SHARED_RATE),
-        variable_line("justlo_frins", shared_values["justlo_fr"], SHARED_RATE),
-        variable_line("justlo_usins", shared_values["justlo_us"], SHARED_RATE),
+        *(variable_line(f"{name}ins", value, SHARED_RATE) for name, value in shared_values.items()),
     ]
 
     if complete:
@@ -212,11 +212,12 @@ def _build_note(rows: list[dict]) -> str:
             pass
 
     sep = "=" * 76
+    shared_formula = " + ".join(f"{name}ins" for name in SHARED_NAMES)
     text = (
         f"CHECK-IN ALL CALCULATOR — {now:%Y-%m-%d %H:%M:%S}\n"
         f"{sep}\n"
         "Formula: goldins + (xkussins × 0.20 × 3.4) + "
-        "((justloins + linduuins + linduu_usins + gnoxxins + justlo_frins + justlo_usins) × 0.17 × 3.4)\n\n"
+        f"(({shared_formula}) × {SHARED_RATE:.2f} × {FX:.1f})\n\n"
         "Live counters:\n"
         + ("\n".join(account_lines) if account_lines else "  No platform data available")
         + "\n\nCalculator variables:\n"
@@ -245,32 +246,11 @@ def _build_note(rows: list[dict]) -> str:
         "components": {
             "gold": None if gold_rows and len(gold_missing) == len(gold_rows) else gold_money,
             "xkuss": xkussins * XKUSS_VALUE if xkussins is not None else None,
-            "justlo": (
-                shared_values["justlo"] * SHARED_VALUE
-                if shared_values["justlo"] is not None else None
-            ),
-            "linduu": (
-                shared_values["linduu"] * SHARED_VALUE
-                if shared_values["linduu"] is not None else None
-            ),
-            "linduu_us": (
-                shared_values["linduu_us"] * SHARED_VALUE
-                if shared_values["linduu_us"] is not None else None
-            ),
-            "gnoxx": (
-                shared_values["gnoxx"] * SHARED_VALUE
-                if shared_values["gnoxx"] is not None else None
-            ),
-            "justlo_fr": (
-                shared_values["justlo_fr"] * SHARED_VALUE
-                if shared_values["justlo_fr"] is not None else None
-            ),
-            "justlo_us": (
-                shared_values["justlo_us"] * SHARED_VALUE
-                if shared_values["justlo_us"] is not None else None
-            ),
+            **{
+                name: value * SHARED_VALUE if value is not None else None
+                for name, value in shared_values.items()
+            },
             "shared": (
-                # All configured Justlo-family platforms, including Justlo US.
                 sum(value * SHARED_VALUE for value in shared_values.values() if value is not None)
                 if any(value is not None for value in shared_values.values()) else None
             ),
