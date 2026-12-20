@@ -105,6 +105,10 @@ MAX_ERRORS       = 8    # consecutive errors before forced restart (exit 1)
 TAB_RETRY_DELAY  = 5    # seconds between tab-search retries
 TAB_MAX_RETRIES  = 6    # max tab-search retries before giving up
 
+
+class SourceConversationChanged(RuntimeError):
+    """The moderation console changed while its data was being copied."""
+
 # Chameleon (tab2) selectors — constant across all platforms.
 _SEL_EXTRACTOR_TAB = "button[role='tab']:has-text('Extractor')"
 _SEL_HTML_TEXTAREA = "textarea[placeholder*='HTML-Quellcode']"
@@ -1494,6 +1498,68 @@ class JustloBot:
                 raise
             return False
 
+    async def _extract_current_conversation(self, tab1, tab2, expected_sig: str) -> dict:
+        """Read only a Chameleon result that matches the captured source dialog."""
+        for attempt in range(2):
+            if not expected_sig or await self._conversation_sig(tab1) != expected_sig:
+                raise SourceConversationChanged("Moderation conversation changed before capture")
+            await tab1.bring_to_front()
+            await self._wait_for_page_ready(tab1)
+            identities = await tab1.evaluate(
+                """(s) => ({
+                    client: (document.querySelector(s.client)?.textContent || '').trim(),
+                    fake: (document.querySelector(s.fake)?.textContent || '').trim(),
+                    queue: (document.querySelector(s.queue)?.textContent || '').trim(),
+                    pendingRows: document.querySelector(s.grid)?.querySelectorAll('.x-grid-data-row').length ?? -1
+                })""",
+                {"client": self.cfg.sel_client_username, "fake": self.cfg.sel_fake_username,
+                 "queue": self.cfg.sel_queue_message, "grid": self.cfg.sel_conv_grid},
+            )
+            html = await self._get_tab1_html(tab1)
+            if not html:
+                raise RuntimeError("Moderation console returned empty conversation HTML")
+            if await self._conversation_sig(tab1) != expected_sig:
+                raise SourceConversationChanged("Moderation conversation changed during capture")
+
+            def validate(extracted: dict) -> None:
+                for side in ("fake", "client"):
+                    expected = " ".join((identities.get(side) or "").split()).casefold()
+                    profile = extracted[f"{side}_profile"]
+                    actual = " ".join(str(profile.get("Username") or "").split()).casefold()
+                    if (
+                        self.cfg.platform == "Justlo UK"
+                        and side == "client" and expected and not profile
+                        and re.fullmatch(r"FASA\s*:\s*.+", identities.get("queue") or "", re.I)
+                        and identities.get("pendingRows") == 0
+                        and extracted.get("reply_type") == "FC"
+                        and not any(extracted.get(key) for key in ("messages", "last_message", "last_customer_message"))
+                    ):
+                        # The US extractor can omit the entire customer profile
+                        # on an empty UK First Contact task. Use its live link
+                        # after the source and Chameleon agree on task and persona.
+                        profile["Username"] = identities["client"]
+                        self.log("Recovered omitted UK First Contact username from the verified console.")
+                        continue
+                    if not expected or expected != actual:
+                        raise ValueError(f"Chameleon {side} profile does not match the loaded moderation conversation")
+
+            await tab2.bring_to_front()
+            await self._paste_and_extract(tab2, html)
+            try:
+                extracted = await read_extracted_data(tab2, validate=validate)
+            except RuntimeError as error:
+                if await self._conversation_sig(tab1) != expected_sig:
+                    raise SourceConversationChanged("Moderation conversation changed during extraction") from error
+                if attempt:
+                    raise
+                self.log("[RECOVERY] Chameleon result could not be verified; reloading its tab and recapturing.")
+                await tab2.reload(wait_until="domcontentloaded", timeout=20_000)
+                await tab2.locator(_SEL_COMBOBOX).first.wait_for(state="visible", timeout=15_000)
+                continue
+            if await self._conversation_sig(tab1) != expected_sig:
+                raise SourceConversationChanged("Moderation conversation changed during extraction")
+            return extracted
+
     async def _approval_chat_still_active(self, tab1, expected_sig: str) -> bool:
         """True only while the exact dialog submitted for approval is actionable.
 
@@ -1734,29 +1800,12 @@ class JustloBot:
                         await self._fix_chameleon_only(tab2)
                     await self._ensure_chat_selected(tab2)
 
-                    await tab1.bring_to_front()
-                    await self._wait_for_page_ready(tab1)
-                    html = await self._get_tab1_html(tab1)
-                    if not html:
-                        self.log("[WARN] Empty HTML — skipping this cycle.")
+                    try:
+                        extracted = await self._extract_current_conversation(tab1, tab2, sig)
+                    except SourceConversationChanged as error:
+                        self.log(f"[RECOVERY] {error}; capturing the new conversation next.")
                         cycle -= 1
                         continue
-
-                    await tab2.bring_to_front()
-                    await self._paste_and_extract(tab2, html)
-                    extracted = await read_extracted_data(tab2)
-                    identities = await tab1.evaluate(
-                        """(s) => ({
-                            client: (document.querySelector(s.client)?.textContent || '').trim(),
-                            fake: (document.querySelector(s.fake)?.textContent || '').trim()
-                        })""",
-                        {"client": self.cfg.sel_client_username, "fake": self.cfg.sel_fake_username},
-                    )
-                    for side, profile_key in (("client", "client_profile"), ("fake", "fake_profile")):
-                        expected_name = (identities.get(side) or "").casefold()
-                        actual_name = str(extracted[profile_key].get("Username") or "").casefold()
-                        if expected_name and expected_name != actual_name:
-                            raise RuntimeError(f"Chameleon {side} profile does not match the loaded moderation conversation")
                     reply_type = extracted.get("reply_type", "")
                     if reply_type not in {"DIA", "ASA Follow-up", "FC"}:
                         raise RuntimeError("Chameleon JSON has no recognized conversation type; refusing to guess")

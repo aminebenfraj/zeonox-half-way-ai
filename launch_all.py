@@ -53,6 +53,7 @@ from core.runtime_settings import apply_bot_workspace
 from core.process_visibility import (
     apply_current_console_visibility,
     background_runtime_enabled,
+    enable_console_colors,
     process_window_kwargs,
 )
 
@@ -125,6 +126,7 @@ _COLORS = {
     "gnoxx":   "\033[96m",
     "justlo_fr": "\033[94m",
     "justlo_us": "\033[96m",
+    "justlo_uk": "\033[38;5;39m",
 }
 
 _ALIASES = _CLI_ALIASES
@@ -777,6 +779,7 @@ def run_bots():
 def main():
     bind_child_processes_to_exit()
     apply_current_console_visibility()
+    enable_console_colors()
     label = "all platforms" if PLATFORMS == DEFAULT_PLATFORMS else f"selected: {', '.join(PLATFORMS)}"
     print(f"{_BOLD}[Launcher] ===== Full System Launch — {label} ====={_RESET}\n")
 

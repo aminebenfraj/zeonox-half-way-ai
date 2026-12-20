@@ -22,7 +22,7 @@ class ApprovalModesTests(unittest.TestCase):
         self.stack.enter_context(patch.object(server, '_analyze_meeting_alert', return_value={'ok': True}))
         self.settings = {'auto_mode_policy': 'judge_manual_fallback', 'manual_judge_policy': 'enabled'}
         self.stack.enter_context(patch.object(server, 'get_runtime_settings', side_effect=lambda platform='': self.settings))
-        self.guard = self.stack.enter_context(patch.object(server, '_classify_message_with_groq', return_value={'ok': True, 'contains_meeting': False, 'action': 'approve', 'reply': ''}))
+        self.guard = self.stack.enter_context(patch.object(server, '_classify_meeting_message', return_value={'ok': True, 'contains_meeting': False, 'action': 'approve', 'reply': ''}))
         self.judge = self.stack.enter_context(patch.object(server, '_judge_reply'))
         self.stack.enter_context(patch.object(server._judge_pool, 'submit', side_effect=lambda function, *args: function(*args)))
         self.stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
@@ -56,6 +56,8 @@ class ApprovalModesTests(unittest.TestCase):
                     self.guard.return_value = {'ok': guard_ok, 'contains_meeting': False, 'action': 'approve', 'reply': '', 'error': 'Test guard failure'}
                     request_id = self.create(platform)
                     self.assertEqual(server._requests[request_id]['status'], expected)
+                    hold_reason = server._requests[request_id]['auto_hold_reason']
+                    self.assertEqual(bool(hold_reason), mode == 'auto' and not guard_ok)
                     claim = self.client.post(f'/api/requests/{request_id}/sending')
                     self.assertEqual(claim.status_code, 200 if expected == 'approved' else 409)
 

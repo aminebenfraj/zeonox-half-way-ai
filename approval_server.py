@@ -1703,6 +1703,9 @@ def _now() -> str:
 # guard instead of the whole dashboard, and a newly configured key is picked up
 # without restarting the process.
 GROQ_TEST_MODEL = "openai/gpt-oss-120b"
+MISTRAL_MEETING_MODEL = os.environ.get("MISTRAL_MEETING_MODEL", "mistral-small-latest")
+_meeting_guard_lock = threading.Lock()
+_meeting_guard_groq_retry_at = 0.0
 _GROQ_TEST_SYSTEM_PROMPT = """You are reviewing a chat message on behalf of a user.
 
 Step 1: Decide if the message is about scheduling, proposing, or confirming a meeting or making plans.
@@ -1734,29 +1737,43 @@ def _get_groq_test_client():
     return Groq(api_key=api_key)
 
 
+def _meeting_guard_messages(message: str, reply_language: str) -> list[dict[str, str]]:
+    return [
+        {"role": "system", "content": _GROQ_TEST_SYSTEM_PROMPT.replace("__REPLY_LANGUAGE__", reply_language)},
+        {"role": "user", "content": message},
+    ]
+
+
+def _parse_meeting_verdict(content: str) -> dict:
+    data = json.loads(content)
+    contains_meeting = data["contains_meeting"]
+    action = data["action"]
+    reply = data["reply"]
+    if type(contains_meeting) is not bool or not isinstance(reply, str):
+        raise ValueError("Invalid meeting verdict")
+    reply = _sanitize_meeting_reply(reply)
+    if contains_meeting:
+        if action not in ("procrastinate", "reschedule", "decline") or not reply:
+            raise ValueError("Missing meeting response")
+    elif action != "approve":
+        raise ValueError("Invalid approval action")
+    return {"ok": True, "contains_meeting": contains_meeting, "action": action, "reply": reply}
+
+
 def _classify_message_with_groq(message: str, reply_language: str = "German") -> dict:
-    """Runs the meeting-guard prompt on `message`. Returns either
-    {"ok": True, "contains_meeting", "action", "reply"} (reply already
-    sanitized — the requested-language instruction is the model's job, the dash strip is
-    enforced here regardless of whether the model actually complied) or
-    {"ok": False, "error"}."""
+    global _meeting_guard_groq_retry_at
+    with _meeting_guard_lock:
+        if time.monotonic() < _meeting_guard_groq_retry_at:
+            return {"ok": False, "error": "Groq meeting model is rate limited", "status": 429}
     client = _get_groq_test_client()
     if client is None:
         reason = "groq package not installed" if Groq is None else "GROQ_API_KEY is not set"
         return {"ok": False, "error": reason, "status": 400}
 
     try:
-        resp = client.chat.completions.create(
+        resp = client.with_options(timeout=8.0, max_retries=0).chat.completions.create(
             model=GROQ_TEST_MODEL,
-            messages=[
-                {
-                    "role": "system",
-                    "content": _GROQ_TEST_SYSTEM_PROMPT.replace(
-                        "__REPLY_LANGUAGE__", reply_language
-                    ),
-                },
-                {"role": "user", "content": message},
-            ],
+            messages=_meeting_guard_messages(message, reply_language),
             temperature=0,
             max_completion_tokens=512,
             top_p=1,
@@ -1765,21 +1782,46 @@ def _classify_message_with_groq(message: str, reply_language: str = "German") ->
         )
     except Exception as e:
         _record_api_failure("groq", e)
-        return {"ok": False, "error": str(e), "status": 502}
-    _record_api_success("groq", "Meeting guard request succeeded")
-
-    raw = resp.choices[0].message.content or "{}"
+        status = getattr(e, "status_code", None)
+        if status == 429:
+            with _meeting_guard_lock:
+                _meeting_guard_groq_retry_at = time.monotonic() + _retry_after_seconds(e)
+        return {"ok": False, "error": f"Groq HTTP {status}" if status else "Groq request failed",
+                "status": status or 502}
     try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return {"ok": False, "error": "model returned invalid JSON", "raw": raw, "status": 502}
+        verdict = _parse_meeting_verdict(resp.choices[0].message.content or "")
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        error = "Meeting guard returned an invalid verdict"
+        _record_api_failure("groq", RuntimeError(error))
+        return {"ok": False, "error": error, "status": 502}
 
-    return {
-        "ok": True,
-        "contains_meeting": bool(data.get("contains_meeting", False)),
-        "action": data.get("action") or "approve",
-        "reply": _sanitize_meeting_reply(data.get("reply") or ""),
-    }
+    _record_api_success("groq", "Meeting guard request succeeded")
+    return {**verdict, "provider": "groq"}
+
+
+def _classify_meeting_message(message: str, reply_language: str) -> dict:
+    primary = _classify_message_with_groq(message, reply_language)
+    if primary["ok"]:
+        return primary
+    api_key = (os.environ.get("MISTRAL_API_KEY") or "").strip()
+    if not api_key:
+        return primary
+    try:
+        text = openai_chat_completion(
+            url="https://api.mistral.ai/v1/chat/completions",
+            api_key=api_key,
+            model=MISTRAL_MEETING_MODEL,
+            messages=_meeting_guard_messages(message, reply_language),
+            max_tokens=512,
+            timeout=5.0,
+            response_format={"type": "json_object"},
+        )
+        verdict = _parse_meeting_verdict(text)
+    except Exception as error:
+        _record_api_failure("mistral", error)
+        return {"ok": False, "error": f"{primary['error']}; Mistral fallback failed"}
+    _record_api_success("mistral", "Meeting guard fallback succeeded")
+    return {**verdict, "provider": "mistral"}
 
 
 # ── Meeting-alert analyzer (Groq) ────────────────────────────────────────────
@@ -1827,7 +1869,7 @@ def _analyze_meeting_alert(messages: list[dict]) -> dict:
         return {"ok": False, "error": reason}
 
     try:
-        resp = client.chat.completions.create(
+        resp = client.with_options(timeout=6.0, max_retries=0).chat.completions.create(
             model=MEETING_ALERT_MODEL,
             messages=[
                 {"role": "system", "content": MEETING_ALERT_SYSTEM_PROMPT},
@@ -1847,6 +1889,8 @@ def _analyze_meeting_alert(messages: list[dict]) -> dict:
         data = json.loads(raw)
     except json.JSONDecodeError:
         return {"ok": False, "error": "model returned invalid JSON", "raw": raw}
+    if not isinstance(data, dict):
+        return {"ok": False, "error": "meeting analysis returned an invalid response"}
 
     return {
         "ok": True,
@@ -2198,6 +2242,7 @@ def _duplicate_request_response(existing: dict):
         "error": "this conversation already has an active approval request",
         "duplicate": True,
         "id": existing["id"],
+        "auto_hold_reason": existing.get("auto_hold_reason"),
     }), 409
 
 
@@ -2278,14 +2323,18 @@ def create_request():
     # auto-sending something that was never actually checked.
     final_reply = reply
     meeting_guard = None
+    meeting_guard_provider = None
+    auto_hold_reason = None
     contains_meeting = None  # None = guard never ran (manual mode, or fell back before checking)
     if auto:
         classify_input = customer_message.strip() or reply
-        result = _classify_message_with_groq(classify_input, reply_language)
+        result = _classify_meeting_message(classify_input, reply_language)
         if not result["ok"]:
-            print(f"[MeetingGuard] Groq check failed for {platform} — holding for manual review: {result.get('error')}")
+            print(f"[MeetingGuard] Check failed for {platform} — holding for manual review: {result.get('error')}")
+            auto_hold_reason = "Automatic mode paused this reply because the meeting check could not finish. Manual review required."
             auto = False
         else:
+            meeting_guard_provider = result.get("provider")
             contains_meeting = result["contains_meeting"]
             meeting_guard = result["action"]  # recorded even for "approve" so the dashboard can show every verdict, not just the ones that changed something
             if result["contains_meeting"] and result["reply"]:
@@ -2353,6 +2402,8 @@ def create_request():
             "auto": direct_auto,
             "auto_policy": auto_policy if auto else None,
             "meeting_guard": meeting_guard,
+            "meeting_guard_provider": meeting_guard_provider,
+            "auto_hold_reason": auto_hold_reason,
             "contains_meeting": contains_meeting,
             "judge_score": None,
             "judge_verdict": None,
@@ -2385,7 +2436,8 @@ def create_request():
             final_reply,
             auto_policy,
         )
-    return jsonify({"id": req_id, "auto": direct_auto, "meeting_guard": meeting_guard}), 201
+    return jsonify({"id": req_id, "auto": direct_auto, "meeting_guard": meeting_guard,
+                    "auto_hold_reason": auto_hold_reason}), 201
 
 
 @app.get("/api/push/config")
@@ -6026,6 +6078,7 @@ function pendingCardHtml(r) {
         ${r.reply_type ? `<span class="pill ${r.reply_type === "ASA Follow-up" ? "type-asa" : "type-dia"}">${escapeHtml(r.reply_type)}</span>` : ""}
         <span class="time">${timeAgo(r.created_at)}</span>
       </div>
+      ${r.auto_hold_reason ? `<p class="history-error">${escapeHtml(r.auto_hold_reason)}</p>` : ""}
       ${meetingAlertBannerHtml(r)}
       ${conversationAnalysisHtml(r)}
       <div class="message-judge-grid">

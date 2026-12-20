@@ -208,7 +208,9 @@ async def request_approval(
                 resp.raise_for_status()
         else:
             resp.raise_for_status()
-            req_id = resp.json()["id"]
+            data = resp.json()
+            req_id = data["id"]
+        detail = data.get("auto_hold_reason") or "Waiting for approval"
 
         # Do not advertise the Approval stage until the server has actually
         # created the request. The POST may perform translation and safety
@@ -217,7 +219,7 @@ async def request_approval(
         await report_status(
             platform,
             "approval",
-            "Waiting for approval",
+            detail,
             checkpoint="approval",
         )
 
@@ -280,7 +282,7 @@ async def request_approval(
                     await report_status(
                         platform,
                         "approval",
-                        "Waiting for approval",
+                        detail,
                         checkpoint="approval",
                     )
 

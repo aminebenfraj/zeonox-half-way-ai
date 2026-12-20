@@ -30,6 +30,24 @@ def process_window_kwargs(*, visible_new_console: bool = False) -> dict:
     }
 
 
+def enable_console_colors() -> None:
+    """Enable Windows CMD's ANSI renderer when stdout is a console."""
+    if sys.platform != "win32" or not sys.stdout.isatty():
+        return
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.GetConsoleMode.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel.SetConsoleMode.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    handle = msvcrt.get_osfhandle(sys.stdout.fileno())
+    mode = wintypes.DWORD()
+    if kernel.GetConsoleMode(handle, ctypes.byref(mode)):
+        # ENABLE_PROCESSED_OUTPUT and ENABLE_VIRTUAL_TERMINAL_PROCESSING.
+        kernel.SetConsoleMode(handle, mode.value | 0x0001 | 0x0004)
+
+
 def apply_current_console_visibility() -> bool:
     """Hide/show this process' console and report whether one was available."""
     if sys.platform != "win32":

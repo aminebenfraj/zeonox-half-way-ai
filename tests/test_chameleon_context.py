@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import approval_server
 from core.chameleon_data import normalize_chameleon_data, read_extracted_data
-from core.justlo_bot import JustloBot, JustloConfig
+from core.justlo_bot import JustloBot, JustloConfig, SourceConversationChanged
 
 
 class ChameleonContextTests(unittest.IsolatedAsyncioTestCase):
@@ -43,6 +43,94 @@ class ChameleonContextTests(unittest.IsolatedAsyncioTestCase):
         combo.first.inner_text = AsyncMock(return_value='Other Justlo US workspace')
         page.locator.return_value = combo
         self.assertFalse(await bot._is_chat_selected(page))
+
+    async def test_json_reader_waits_for_matching_extraction(self):
+        page = Mock()
+        page.get_by_role.return_value = AsyncMock()
+        payload = AsyncMock()
+        payload.inner_text.side_effect = [
+            '{"client":{"username":"stale"}}',
+            '{"client":{"username":"current"}}',
+        ]
+        page.locator.return_value.last = payload
+
+        def validate(data):
+            if data["client_profile"]["Username"] != "current":
+                raise ValueError("Stale profile")
+
+        with patch("core.chameleon_data.asyncio.sleep", new_callable=AsyncMock):
+            data = await read_extracted_data(page, validate=validate)
+        self.assertEqual(data["client_profile"]["Username"], "current")
+        self.assertEqual(payload.inner_text.await_count, 2)
+
+    async def test_uk_reloads_extractor_after_a_mismatch_and_rechecks_source(self):
+        bot = JustloBot(JustloConfig(platform="Justlo UK"))
+        bot._wait_for_page_ready = AsyncMock()
+        bot._get_tab1_html = AsyncMock(side_effect=["first capture", "fresh capture"])
+        bot._paste_and_extract = AsyncMock()
+        bot._conversation_sig = AsyncMock(return_value="stable")
+        source = AsyncMock()
+        source.evaluate.return_value = {"client": "Current  Client", "fake": "Persona"}
+        workspace = AsyncMock()
+        workspace.locator = Mock()
+        workspace.locator.return_value.first.wait_for = AsyncMock()
+        matched = {"client_profile": {"Username": "current client"}, "fake_profile": {"Username": "Persona"}}
+
+        async def read(_page, *, validate):
+            if not workspace.reload.await_count:
+                try:
+                    validate({**matched, "client_profile": {"Username": "stale"}})
+                except ValueError as error:
+                    raise RuntimeError("Read failed") from error
+            validate(matched)
+            return matched
+
+        with patch("core.justlo_bot.read_extracted_data", side_effect=read):
+            self.assertEqual(await bot._extract_current_conversation(source, workspace, "stable"), matched)
+        workspace.reload.assert_awaited_once()
+        self.assertEqual([call.args[1] for call in bot._paste_and_extract.await_args_list],
+                         ["first capture", "fresh capture"])
+
+        bot._conversation_sig.side_effect = ["stable", "changed"]
+        bot._get_tab1_html = AsyncMock(return_value="capture from changing source")
+        bot._paste_and_extract.reset_mock()
+        with self.assertRaises(SourceConversationChanged):
+            await bot._extract_current_conversation(source, workspace, "stable")
+        bot._paste_and_extract.assert_not_awaited()
+
+    async def test_uk_empty_first_contact_uses_live_client_only_with_matching_persona(self):
+        bot = JustloBot(JustloConfig(platform="Justlo UK"))
+        bot._wait_for_page_ready = AsyncMock()
+        bot._get_tab1_html = AsyncMock(return_value="captured first contact")
+        bot._paste_and_extract = AsyncMock()
+        bot._conversation_sig = AsyncMock(return_value="stable")
+        source = AsyncMock()
+        source.evaluate.return_value = {
+            "client": "Test. Client. UK", "fake": "Persona", "queue": "FASA: Team", "pendingRows": 0,
+        }
+        workspace = AsyncMock()
+
+        async def extract(client_profile, fake_name, messages=None):
+            payload = {
+                "reply_type": "FC", "client_profile": client_profile,
+                "fake_profile": {"Username": fake_name}, "messages": messages or [],
+            }
+
+            async def read(_page, *, validate):
+                validate(payload)
+                return payload
+
+            with patch("core.justlo_bot.read_extracted_data", side_effect=read):
+                return await bot._extract_current_conversation(source, workspace, "stable")
+
+        result = await extract({}, "Persona")
+        self.assertEqual(result["client_profile"]["Username"], "Test. Client. UK")
+        with self.assertRaisesRegex(ValueError, "fake profile"):
+            await extract({}, "Another persona")
+        with self.assertRaisesRegex(ValueError, "client profile"):
+            await extract({"Username": "Another client"}, "Persona")
+        with self.assertRaisesRegex(ValueError, "client profile"):
+            await extract({}, "Persona", [{"text": "Unexpected history"}])
 
     def test_fc_and_transcript_are_normalized_from_one_payload(self):
         result = normalize_chameleon_data({'message_type': 'FC', 'client_information': {'username': 'client'}, 'fake_account': {'username': 'fake'}, 'conversation': [{'sender': 'client', 'text': 'Hello'}, {'sender': 'fake_account', 'text': 'Hi'}]})

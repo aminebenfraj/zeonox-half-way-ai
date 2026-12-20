@@ -9,6 +9,7 @@ the Chat tab before reply generation continues.
 import json
 import re
 import asyncio
+from collections.abc import Callable
 
 from playwright.async_api import Error as PlaywrightError
 
@@ -278,7 +279,12 @@ def normalize_chameleon_data(raw: dict) -> dict:
     }
 
 
-async def read_extracted_data(tab2, timeout_ms: int = 5_000) -> dict:
+async def read_extracted_data(
+    tab2,
+    timeout_ms: int = 5_000,
+    *,
+    validate: Callable[[dict], None] | None = None,
+) -> dict:
     """Read Chameleon's extracted JSON and always return to its Chat tab."""
     error = None
     try:
@@ -293,6 +299,8 @@ async def read_extracted_data(tab2, timeout_ms: int = 5_000) -> dict:
                 normalized = normalize_chameleon_data(raw)
                 if not any(normalized[key] for key in ("messages", "last_message", "client_profile", "fake_profile")):
                     raise ValueError("Chameleon returned an empty conversation")
+                if validate is not None:
+                    validate(normalized)
                 return normalized
             except (PlaywrightError, json.JSONDecodeError, TypeError, ValueError) as exc:
                 error = exc
